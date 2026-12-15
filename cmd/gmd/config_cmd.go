@@ -7,12 +7,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func NewRootCommand() *cobra.Command {
-	root := &cobra.Command{Use: "gmd", Short: "Generate structured Git commit messages"}
-	root.AddCommand(newConfigCommand())
-	return root
-}
-
 func newConfigCommand() *cobra.Command {
 	var list, unset bool
 	cmd := &cobra.Command{

@@ -29,6 +29,7 @@ var (
 // from the complete raw diff.
 type Diff struct {
 	Body    string   `json:"diff"`
+	RawBody string   `json:"-"`
 	Added   int      `json:"added"`
 	Removed int      `json:"removed"`
 	Files   []string `json:"files"`
@@ -120,6 +121,7 @@ func Parse(raw string) (Diff, error) {
 	if strings.TrimSpace(raw) == "" || (len(result.Files) == 0 && result.Added == 0 && result.Removed == 0) {
 		return Diff{}, ErrNoChanges
 	}
+	result.RawBody = raw
 	result.Body = truncate(raw, MaxDiffChars)
 	return result, nil
 }
