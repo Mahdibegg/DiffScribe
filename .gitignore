@@ -1,28 +1,30 @@
-# Compiled Go binaries & test artifacts
+# Go binaries and test artifacts
 /gmd
 /gmd-bot
 *.exe
 *.test
 *.out
 coverage.html
-dist/
 
-# Secrets & local configs (NEVER commit these)
+# Local build output
+/dist/
+
+# Secrets and local configuration
 .env
 config.yaml
 
-# Legacy Python artifacts (until Phase 7 cleanup)
+# Python artifacts from local tooling
 __pycache__/
 *.py[cod]
 .venv/
 venv/
 
-# OS & Editor files
+# OS and editor files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 
-# Markdown
+# Local planning notes
 AGENTS.md
 PLANS.md

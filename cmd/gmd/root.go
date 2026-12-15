@@ -83,5 +83,6 @@ func NewRootCommand() *cobra.Command {
 	root.Flags().BoolVar(&jsonOutput, "json", false, "Write machine-readable JSON")
 	root.Flags().BoolVar(&dryRun, "dry-run", false, "Show the generated payload without sending it")
 	root.AddCommand(newConfigCommand())
+	root.AddCommand(newManCommand())
 	return root
 }
