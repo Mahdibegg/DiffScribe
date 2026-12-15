@@ -39,6 +39,9 @@ func NewRootCommand() *cobra.Command {
 		if out != "cli" && out != "discord" {
 			return fmt.Errorf("invalid output %q: expected cli or discord", out)
 		}
+		if mode == "llm" && out == "discord" && cfg.Discord.WebhookURL == "" {
+			return fmt.Errorf("discord.webhook_url is required; configure it with: gmd config discord.webhook_url <url>")
+		}
 		if provider != "groq" && provider != "local" {
 			return fmt.Errorf("invalid provider %q: expected groq or local", provider)
 		}

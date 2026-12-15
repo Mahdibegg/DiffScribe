@@ -18,7 +18,7 @@ type Discord struct {
 
 func (d Discord) Send(ctx context.Context, r llm.Result) error {
 	if d.WebhookURL == "" {
-		return fmt.Errorf("discord.webhook_url is required")
+		return fmt.Errorf("discord.webhook_url is required; configure it with: gmd config discord.webhook_url <url>")
 	}
 	payload := map[string]any{"embeds": []any{map[string]any{"title": r.Commit, "description": r.Summary, "fields": []any{map[string]any{"name": "Changes", "value": fmt.Sprintf("+%d/-%d across %d files", r.Added, r.Removed, len(r.Files)), "inline": true}}}}}
 	b, err := json.Marshal(payload)

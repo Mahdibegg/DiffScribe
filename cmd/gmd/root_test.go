@@ -81,3 +81,49 @@ func TestDryRunDefaultsToFormattedText(t *testing.T) {
 		t.Fatalf("dry-run output unexpectedly JSON: %q", got)
 	}
 }
+
+func TestOutputFlagOverridesConfiguredDefault(t *testing.T) {
+	for _, tc := range []struct{ flag, configured, want string }{
+		{"cli", "discord", "cli"}, {"discord", "cli", "discord"},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			config := `{"mode":{"default":"llm"},"output":{"default":"` + tc.configured + `"},"llm":{"provider":"local","model":"test-model"},"discord":{"webhook_url":"https://example.invalid/webhook"}}`
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GMD_CONFIG_PATH", path)
+			cmd := NewRootCommand()
+			cmd.SetArgs([]string{"--dry-run", "--json", "--stdin", "--output", tc.flag})
+			cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+			var stdout bytes.Buffer
+			cmd.SetOut(&stdout)
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			var plan struct {
+				Output string `json:"output"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
+				t.Fatal(err)
+			}
+			if plan.Output != tc.want {
+				t.Fatalf("output = %q, want %q", plan.Output, tc.want)
+			}
+		})
+	}
+}
+
+func TestDiscordOutputRequiresWebhookConfiguration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"local","model":"test-model"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GMD_CONFIG_PATH", path)
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--output", "discord"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "gmd config discord.webhook_url <url>") {
+		t.Fatalf("error = %v", err)
+	}
+}

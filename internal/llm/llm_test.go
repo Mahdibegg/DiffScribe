@@ -41,6 +41,19 @@ func TestAnalyzerOverridesStats(t *testing.T) {
 	}
 }
 
+func TestAnalyzerNormalizesNestedCommitObject(t *testing.T) {
+	a := Analyzer{Provider: providerFunc(func(context.Context, string) (string, error) {
+		return `{"commit":{"type":"feat","scope":"parser","subject":"support nested output","bullets":["decode object fields","keep summary"]},"summary":"Handles structured model output."}`, nil
+	})}
+	r, err := a.Analyze(context.Background(), gitdiff.Diff{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Commit != "Feat(parser): support nested output\n- Decode object fields\n- Keep summary" {
+		t.Fatalf("commit = %q", r.Commit)
+	}
+}
+
 type providerFunc func(context.Context, string) (string, error)
 
 func (f providerFunc) Complete(c context.Context, s string) (string, error) { return f(c, s) }

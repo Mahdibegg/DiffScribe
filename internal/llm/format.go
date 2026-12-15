@@ -9,8 +9,19 @@ import (
 )
 
 type response struct {
-	Commit  string `json:"commit"`
-	Summary string `json:"summary"`
+	Commit  json.RawMessage `json:"commit"`
+	Summary string          `json:"summary"`
+}
+
+type commitObject struct {
+	Type    string          `json:"type"`
+	Scope   string          `json:"scope"`
+	Subject string          `json:"subject"`
+	Header  string          `json:"header"`
+	Title   string          `json:"title"`
+	Body    json.RawMessage `json:"body"`
+	Bullets json.RawMessage `json:"bullets"`
+	Changes json.RawMessage `json:"changes"`
 }
 
 var jsonBlock = regexp.MustCompile(`(?s)\{.*\}`)
@@ -36,12 +47,67 @@ func ParseResponse(raw string) (Result, error) {
 			return Result{}, fmt.Errorf("parse LLM response: %w", fallbackErr)
 		}
 	}
-	r.Commit, r.Summary = strings.TrimSpace(r.Commit), strings.TrimSpace(r.Summary)
-	if r.Commit == "" || r.Summary == "" {
+	commit, err := normalizeCommit(r.Commit)
+	if err != nil {
+		return Result{}, fmt.Errorf("parse LLM commit: %w", err)
+	}
+	r.Summary = strings.TrimSpace(r.Summary)
+	commit = strings.TrimSpace(commit)
+	if commit == "" || r.Summary == "" {
 		return Result{}, errors.New("LLM response must include non-empty commit and summary")
 	}
-	r.Commit = FormatCommit(r.Commit)
-	return Result{Commit: r.Commit, Summary: r.Summary}, nil
+	commit = FormatCommit(commit)
+	return Result{Commit: commit, Summary: r.Summary}, nil
+}
+
+func normalizeCommit(raw json.RawMessage) (string, error) {
+	var value string
+	if err := json.Unmarshal(raw, &value); err == nil {
+		return value, nil
+	}
+	var obj commitObject
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", fmt.Errorf("expected a string or object: %w", err)
+	}
+	header := strings.TrimSpace(obj.Header)
+	if header == "" {
+		header = strings.TrimSpace(obj.Title)
+	}
+	if header == "" && obj.Subject != "" {
+		header = strings.TrimSpace(obj.Type)
+		if obj.Scope != "" {
+			header += "(" + strings.TrimSpace(obj.Scope) + ")"
+		}
+		if header != "" {
+			header += ": "
+		}
+		header += strings.TrimSpace(obj.Subject)
+	}
+	if header == "" {
+		return "", errors.New("object must include header, title, or type and subject")
+	}
+	parts := []string{header}
+	for _, rawList := range []json.RawMessage{obj.Body, obj.Bullets, obj.Changes} {
+		if len(rawList) == 0 || string(rawList) == "null" {
+			continue
+		}
+		var bullet string
+		if json.Unmarshal(rawList, &bullet) == nil {
+			if strings.TrimSpace(bullet) != "" {
+				parts = append(parts, "- "+strings.TrimSpace(bullet))
+			}
+			continue
+		}
+		var bullets []string
+		if json.Unmarshal(rawList, &bullets) == nil {
+			for _, b := range bullets {
+				if strings.TrimSpace(b) != "" {
+					parts = append(parts, "- "+strings.TrimSpace(b))
+				}
+			}
+		}
+	}
+	return strings.Join(parts, "\n"), nil
 }
 
 func extractJSONBlock(s string) string {
