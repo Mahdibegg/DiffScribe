@@ -1,80 +1,28 @@
-# Environment
-.env
+# Compiled Go binaries & test artifacts
+/gmd
+/gmd-bot
+*.exe
+*.test
+*.out
+coverage.html
+dist/
 
-# Personal config file
+# Secrets & local configs (NEVER commit these)
+.env
 config.yaml
 
-# Python cache
+# Legacy Python artifacts (until Phase 7 cleanup)
 __pycache__/
+*.py[cod]
+.venv/
+venv/
 
-# Prerequisites
-*.d
-
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Linker files
-*.ilk
-
-# Debugger Files
-*.pdb
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-*.so.*
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
-*.exe
-*.out
-*.app
-
-# Build directories
-build/
-Build/
-build-*/
-
-# CMake generated files
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
-install_manifest.txt
-compile_commands.json
-
-# Temporary files
-*.tmp
-*.log
-*.bak
-*.swp
-
-# vcpkg
-vcpkg_installed/
-
-# debug information files
-*.dwo
-
-# test output & cache
-Testing/
-.cache/
-
-# IDE configurations
+# OS & Editor files
+.DS_Store
+Thumbs.db
 .vscode/
+.idea/
+
+# Markdown
+AGENTS.md
+PLANS.md
