@@ -1,0 +1,13 @@
+.env
+.env.*
+config.yaml
+config.json
+**/config.yaml
+**/config.json
+.git
+src/
+gmd
+gmd-bot
+gmd.exe
+gmd-bot.exe
+*.out
