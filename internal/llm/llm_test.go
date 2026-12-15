@@ -2,8 +2,10 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -82,6 +84,36 @@ func TestHTTPProviderStatusError(t *testing.T) {
 	})}
 	if _, err := (&Local{BaseURL: "http://mock", Client: client}).Complete(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestLocalParsesPrefixedJSONResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("request path = %q", r.URL.Path)
+		}
+		var request struct {
+			ResponseFormat struct {
+				Type string `json:"type"`
+			} `json:"response_format"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if request.ResponseFormat.Type != "json_object" {
+			t.Errorf("response_format.type = %q", request.ResponseFormat.Type)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `I've analyzed the changes: {"commit":"fix(core): repair parsing","summary":"Handles prefixed JSON"}`}}}})
+	}))
+	defer server.Close()
+
+	provider := &Local{BaseURL: server.URL + "/v1/", Model: "test-model"}
+	result, err := (Analyzer{Provider: provider}).Analyze(context.Background(), gitdiff.Diff{Body: "diff", Files: []string{"a.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Commit != "Fix(core): repair parsing" || result.Summary != "Handles prefixed JSON" {
+		t.Fatalf("result = %#v", result)
 	}
 }
 

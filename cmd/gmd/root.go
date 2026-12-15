@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/mahdi/DiffScribe/internal/config"
 	gitdiff "github.com/mahdi/DiffScribe/internal/git"
@@ -41,15 +43,34 @@ func NewRootCommand() *cobra.Command {
 		if provider != "groq" && provider != "local" {
 			return fmt.Errorf("invalid provider %q: expected groq or local", provider)
 		}
-		diff, err := gitdiff.Read(cmd.Context(), gitdiff.Options{Staged: staged, ReadStdin: stdin})
+		diff, err := gitdiff.Read(cmd.Context(), gitdiff.Options{Staged: staged, ReadStdin: stdin, Stdin: cmd.InOrStdin()})
 		if err != nil {
 			return err
 		}
-		if mode == "bot" {
-			if dryRun {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Would relay %d diff characters in chunks of at most %d\n", len(diff.RawBody), cfg.Bot.MaxChunkLength)
-				return err
+		if dryRun {
+			if provider == "local" {
+				hardware.WarnIfInsufficient(model)
 			}
+			plan := struct {
+				Mode         string   `json:"mode"`
+				Provider     string   `json:"provider"`
+				Model        string   `json:"model"`
+				Output       string   `json:"output"`
+				FilesChanged int      `json:"files_changed"`
+				Files        []string `json:"files"`
+				Added        int      `json:"added"`
+				Removed      int      `json:"removed"`
+			}{mode, provider, model, out, len(diff.Files), diff.Files, diff.Added, diff.Removed}
+			if jsonOutput {
+				encoder := json.NewEncoder(cmd.OutOrStdout())
+				encoder.SetEscapeHTML(false)
+				return encoder.Encode(plan)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Planned execution: mode=%s provider=%s model=%s output=%s\nFiles changed: %d\nFiles: %s\nChanges: +%d/-%d\n",
+				mode, provider, model, out, len(diff.Files), strings.Join(diff.Files, ", "), diff.Added, diff.Removed)
+			return err
+		}
+		if mode == "bot" {
 			return (output.BotRelay{WebhookURL: cfg.Discord.WebhookURL, MaxChunkLength: cfg.Bot.MaxChunkLength, DelaySeconds: cfg.Bot.DelaySeconds}).Send(cmd.Context(), diff.RawBody)
 		}
 		var p llm.Provider
@@ -62,9 +83,6 @@ func NewRootCommand() *cobra.Command {
 		result, err := (llm.Analyzer{Provider: p}).Analyze(cmd.Context(), diff)
 		if err != nil {
 			return err
-		}
-		if dryRun {
-			return output.JSON(cmd.OutOrStdout(), result)
 		}
 		if jsonOutput {
 			return output.JSON(cmd.OutOrStdout(), result)

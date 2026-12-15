@@ -19,18 +19,25 @@ type Local struct {
 }
 
 func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
-	base := strings.TrimRight(l.BaseURL, "/")
+	base := strings.TrimRight(strings.TrimSpace(l.BaseURL), "/")
 	if base == "" {
 		base = "http://localhost:11434"
 	}
-	if !strings.HasSuffix(base, "/v1/chat/completions") {
+	if strings.HasSuffix(base, "/v1") {
+		base += "/chat/completions"
+	} else if !strings.HasSuffix(base, "/v1/chat/completions") {
 		base += "/v1/chat/completions"
 	}
 	model := l.Model
 	if model == "" {
 		model = "openai/gpt-oss-20b"
 	}
-	body, _ := json.Marshal(map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": prompt}}, "stream": false})
+	body, _ := json.Marshal(map[string]any{
+		"model":           model,
+		"messages":        []map[string]string{{"role": "user", "content": prompt}},
+		"stream":          false,
+		"response_format": map[string]string{"type": "json_object"},
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base, bytes.NewReader(body))
 	if err != nil {
 		return "", err
@@ -49,8 +56,13 @@ func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("local LLM returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	if resp.StatusCode != http.StatusOK {
+		const bodySnippetLength = 500
+		snippet := strings.TrimSpace(string(data))
+		if len(snippet) > bodySnippetLength {
+			snippet = snippet[:bodySnippetLength] + "..."
+		}
+		return "", fmt.Errorf("local LLM returned HTTP %d: %s", resp.StatusCode, snippet)
 	}
 	var parsed struct {
 		Choices []struct {

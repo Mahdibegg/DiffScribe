@@ -23,12 +23,16 @@ func ParseResponse(raw string) (Result, error) {
 	if s == "" {
 		return Result{}, ErrEmptyResponse
 	}
-	if err := json.Unmarshal([]byte(s), &r); err != nil {
-		block := jsonBlock.FindString(s)
-		if block == "" {
+	block := extractJSONBlock(s)
+	if block == "" {
+		block = s
+	}
+	if err := json.Unmarshal([]byte(block), &r); err != nil {
+		fallback := jsonBlock.FindString(s)
+		if fallback == "" || fallback == block {
 			return Result{}, fmt.Errorf("parse LLM response: %w", err)
 		}
-		if fallbackErr := json.Unmarshal([]byte(block), &r); fallbackErr != nil {
+		if fallbackErr := json.Unmarshal([]byte(fallback), &r); fallbackErr != nil {
 			return Result{}, fmt.Errorf("parse LLM response: %w", fallbackErr)
 		}
 	}
@@ -38,6 +42,40 @@ func ParseResponse(raw string) (Result, error) {
 	}
 	r.Commit = FormatCommit(r.Commit)
 	return Result{Commit: r.Commit, Summary: r.Summary}, nil
+}
+
+func extractJSONBlock(s string) string {
+	for start := 0; start < len(s); start++ {
+		if s[start] != '{' {
+			continue
+		}
+		depth, inString, escaped := 0, false, false
+		for i := start; i < len(s); i++ {
+			c := s[i]
+			if inString {
+				if escaped {
+					escaped = false
+				} else if c == '\\' {
+					escaped = true
+				} else if c == '"' {
+					inString = false
+				}
+				continue
+			}
+			switch c {
+			case '"':
+				inString = true
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					return s[start : i+1]
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // FormatCommit normalizes subject and bullet capitalization, removes terminal
