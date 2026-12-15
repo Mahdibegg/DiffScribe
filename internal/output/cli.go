@@ -39,6 +39,42 @@ func CLI(w io.Writer, r llm.Result) error {
 	_, err := fmt.Fprintf(w, "\n%s\n\n%s\n", r.Commit, r.Summary)
 	return err
 }
+
+// DryRun renders the resolved execution plan for a terminal without contacting
+// an LLM provider or output service.
+type DryRunPlan struct {
+	Mode         string
+	Provider     string
+	Model        string
+	Output       string
+	FilesChanged int
+	Files        []string
+	Added        int
+	Removed      int
+}
+
+func DryRun(w io.Writer, p DryRunPlan) error {
+	if _, err := fmt.Fprintln(w, "[DRY RUN] Planned execution"); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "Mode: %s\nProvider: %s\nModel: %s\nTarget output: %s\n", p.Mode, p.Provider, p.Model, p.Output); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "Changes: +%d/-%d across %d files\n", p.Added, p.Removed, p.FilesChanged); err != nil {
+		return err
+	}
+	if p.FilesChanged > 0 {
+		if _, err := fmt.Fprintln(w, "Changed files:"); err != nil {
+			return err
+		}
+		for _, file := range p.Files {
+			if _, err := fmt.Fprintf(w, "  - %s\n", file); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 func join(s []string) string {
 	out := ""
 	for i, v := range s {

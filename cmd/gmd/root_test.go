@@ -56,3 +56,28 @@ func TestDryRunMakesNoHTTPRequests(t *testing.T) {
 		t.Fatalf("plan = %#v", plan)
 	}
 }
+
+func TestDryRunDefaultsToFormattedText(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"local","model":"test-model"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GMD_CONFIG_PATH", configPath)
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--dry-run", "--stdin"})
+	cmd.SetIn(strings.NewReader("diff --git a/file.go b/file.go\n--- a/file.go\n+++ b/file.go\n@@ -1 +1,2 @@\n-old\n+new\n+line\n"))
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	got := stdout.String()
+	for _, want := range []string{"[DRY RUN]", "Mode: llm", "Provider: local", "Model: test-model", "Target output: cli", "Changes: +2/-1 across 1 files", "Changed files:", "  - file.go"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output %q missing %q", got, want)
+		}
+	}
+	if json.Valid(stdout.Bytes()) {
+		t.Fatalf("dry-run output unexpectedly JSON: %q", got)
+	}
+}

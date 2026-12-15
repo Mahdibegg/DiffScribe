@@ -27,6 +27,23 @@ func TestJSONOutput(t *testing.T) {
 	}
 }
 
+func TestDryRunOutputIsFormattedText(t *testing.T) {
+	var b strings.Builder
+	err := DryRun(&b, DryRunPlan{Mode: "llm", Provider: "local", Model: "test-model", Output: "discord", FilesChanged: 1, Files: []string{"a.go"}, Added: 2, Removed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := b.String()
+	for _, want := range []string{"[DRY RUN]", "Mode: llm", "Provider: local", "Model: test-model", "Target output: discord", "Changes: +2/-1 across 1 files", "  - a.go"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output %q missing %q", got, want)
+		}
+	}
+	if json.Valid([]byte(got)) {
+		t.Fatalf("dry-run output unexpectedly JSON: %q", got)
+	}
+}
+
 func TestDiscordEmbedPayload(t *testing.T) {
 	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		var body struct {

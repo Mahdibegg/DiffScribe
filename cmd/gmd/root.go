@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/mahdi/DiffScribe/internal/config"
 	gitdiff "github.com/mahdi/DiffScribe/internal/git"
@@ -66,9 +65,7 @@ func NewRootCommand() *cobra.Command {
 				encoder.SetEscapeHTML(false)
 				return encoder.Encode(plan)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Planned execution: mode=%s provider=%s model=%s output=%s\nFiles changed: %d\nFiles: %s\nChanges: +%d/-%d\n",
-				mode, provider, model, out, len(diff.Files), strings.Join(diff.Files, ", "), diff.Added, diff.Removed)
-			return err
+			return output.DryRun(cmd.OutOrStdout(), output.DryRunPlan{Mode: mode, Provider: provider, Model: model, Output: out, FilesChanged: len(diff.Files), Files: diff.Files, Added: diff.Added, Removed: diff.Removed})
 		}
 		if mode == "bot" {
 			return (output.BotRelay{WebhookURL: cfg.Discord.WebhookURL, MaxChunkLength: cfg.Bot.MaxChunkLength, DelaySeconds: cfg.Bot.DelaySeconds}).Send(cmd.Context(), diff.RawBody)
