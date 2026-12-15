@@ -70,6 +70,36 @@ func TestListAndUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestNewStoreWithNonexistentConfigPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "nested", "config.json")
+	s := &Store{Path: path}
+
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatalf("test config directory already exists: %v", err)
+	}
+	values, err := s.List()
+	if err != nil {
+		t.Fatalf("List() with missing config: %v", err)
+	}
+	if values["mode.default"] != "llm" || values["output.default"] != "cli" {
+		t.Fatalf("List() returned unexpected defaults: %#v", values)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("List() unexpectedly created config file: %v", err)
+	}
+
+	if err := s.Set("user.discord_name", "testuser"); err != nil {
+		t.Fatalf("Set() with missing config directory: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("config file was not created: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("config path is not a regular file: %s", info.Mode())
+	}
+}
+
 func TestInvalidValues(t *testing.T) {
 	s := testStore(t)
 	for _, tc := range [][2]string{{"mode.default", "wrong"}, {"output.default", "wrong"}, {"llm.provider", "wrong"}, {"bot.delay_seconds", "0"}, {"bot.max_chunk_length", "abc"}} {

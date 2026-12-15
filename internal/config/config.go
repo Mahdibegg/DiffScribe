@@ -140,10 +140,11 @@ func (s *Store) save(c Config) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+	dir := filepath.Dir(s.Path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.Path), ".config-*.tmp")
+	f, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {
 		return err
 	}
