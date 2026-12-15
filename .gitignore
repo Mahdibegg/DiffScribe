@@ -1,80 +1,30 @@
-# Environment
-.env
+# Go binaries and test artifacts
+/gmd
+/gmd-bot
+*.exe
+*.test
+*.out
+coverage.html
 
-# Personal config file
+# Local build output
+/dist/
+
+# Secrets and local configuration
+.env
 config.yaml
 
-# Python cache
+# Python artifacts from local tooling
 __pycache__/
+*.py[cod]
+.venv/
+venv/
 
-# Prerequisites
-*.d
-
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Linker files
-*.ilk
-
-# Debugger Files
-*.pdb
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-*.so.*
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
-*.exe
-*.out
-*.app
-
-# Build directories
-build/
-Build/
-build-*/
-
-# CMake generated files
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
-install_manifest.txt
-compile_commands.json
-
-# Temporary files
-*.tmp
-*.log
-*.bak
-*.swp
-
-# vcpkg
-vcpkg_installed/
-
-# debug information files
-*.dwo
-
-# test output & cache
-Testing/
-.cache/
-
-# IDE configurations
+# OS and editor files
+.DS_Store
+Thumbs.db
 .vscode/
+.idea/
+
+# Local planning notes
+AGENTS.md
+PLANS.md

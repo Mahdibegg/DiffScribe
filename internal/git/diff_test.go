@@ -1,0 +1,119 @@
+package git
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseStatsAndFiles(t *testing.T) {
+	raw := "diff --git a/a.go b/a.go\nindex 111..222 100644\n--- a/a.go\n+++ b/a.go\n@@ -1,4 +1,5 @@\n-old\n---literal\n+new\n+\n+++literal\n context\n"
+	got, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 3 || got.Removed != 2 || len(got.Files) != 1 || got.Files[0] != "a.go" || got.Body != raw {
+		t.Fatalf("unexpected parsed diff: %#v", got)
+	}
+}
+
+func TestParseBinaryAndRename(t *testing.T) {
+	raw := "diff --git a/old.bin b/new.bin\nsimilarity index 100%\nrename from old.bin\nrename to new.bin\n"
+	got, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 0 || got.Removed != 0 || len(got.Files) != 1 || got.Files[0] != "new.bin" {
+		t.Fatalf("unexpected binary/rename result: %#v", got)
+	}
+}
+
+func TestParseEmptyAndTruncation(t *testing.T) {
+	if _, err := Parse("\n"); !errors.Is(err, ErrNoChanges) {
+		t.Fatalf("Parse(empty) error = %v", err)
+	}
+	body := "diff --git a/file b/file\n+++ b/file\n" + strings.Repeat("+é\n", 12000)
+	got, err := Parse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Files) != 1 || got.Added != 12000 || !strings.HasSuffix(got.Body, truncatedMarker) || len([]rune(got.Body)) != MaxDiffChars {
+		t.Fatalf("truncation or full stats failed: chars=%d added=%d files=%v", len([]rune(got.Body)), got.Added, got.Files)
+	}
+}
+
+func TestReadStdin(t *testing.T) {
+	got, err := Read(context.Background(), Options{ReadStdin: true, Stdin: strings.NewReader("diff --git a/a b/a\n+a\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 1 || got.Files[0] != "a" {
+		t.Fatalf("unexpected stdin result: %#v", got)
+	}
+}
+
+func TestReadGitModes(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test")
+	path := filepath.Join(dir, "file.txt")
+	if err := os.WriteFile(path, []byte("base\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "file.txt")
+	runGit(t, dir, "commit", "-qm", "base")
+	if err := os.WriteFile(path, []byte("base\nworking\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readInDir(t, dir, Options{})
+	if err != nil || got.Added != 1 {
+		t.Fatalf("unstaged diff = %#v, %v", got, err)
+	}
+	runGit(t, dir, "add", "file.txt")
+	got, err = readInDir(t, dir, Options{Staged: true})
+	if err != nil || got.Added != 1 {
+		t.Fatalf("staged diff = %#v, %v", got, err)
+	}
+	got, err = readInDir(t, dir, Options{Ref: "HEAD"})
+	if err != nil || got.Added != 1 {
+		t.Fatalf("ref diff = %#v, %v", got, err)
+	}
+}
+
+func TestReadTypedErrors(t *testing.T) {
+	if _, err := readInDir(t, t.TempDir(), Options{}); !errors.Is(err, ErrNotGitRepository) {
+		t.Fatalf("not-repository error = %v", err)
+	}
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	if _, err := readInDir(t, dir, Options{}); !errors.Is(err, ErrNoChanges) {
+		t.Fatalf("no-changes error = %v", err)
+	}
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func readInDir(t *testing.T, dir string, opts Options) (Diff, error) {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(old) })
+	return Read(context.Background(), opts)
+}

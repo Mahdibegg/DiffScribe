@@ -1,0 +1,127 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testStore(t *testing.T) *Store {
+	t.Helper()
+	return &Store{Path: filepath.Join(t.TempDir(), "nested", "config.json")}
+}
+
+func TestDefaults(t *testing.T) {
+	c := Defaults()
+	if c.Mode.Default != "llm" || c.Output.Default != "cli" || c.LLM.Provider != "groq" || c.LLM.Model != "openai/gpt-oss-20b" || c.LLM.LocalURL != "http://localhost:11434" || c.Bot.MaxChunkLength != 1980 || c.Bot.DelaySeconds != 1 {
+		t.Fatalf("unexpected defaults: %+v", c)
+	}
+}
+
+func TestStoreGetSetUnsetAndJSON(t *testing.T) {
+	s := testStore(t)
+	if got, err := s.Get("mode.default"); err != nil || got != "llm" {
+		t.Fatalf("default Get = %q, %v", got, err)
+	}
+	if err := s.Set("user.discord_name", "testuser"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get("user.discord_name"); err != nil || got != "testuser" {
+		t.Fatalf("Get = %q, %v", got, err)
+	}
+	if err := s.Set("output.default", "discord"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unset("output.default"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get("output.default"); got != "cli" {
+		t.Fatalf("unset value = %q", got)
+	}
+	b, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if _, err := os.Stat(s.Path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListAndUnknownKeys(t *testing.T) {
+	s := testStore(t)
+	values, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(values) != len(Keys()) || values["bot.max_chunk_length"] != "1980" {
+		t.Fatalf("unexpected list: %#v", values)
+	}
+	if _, err := s.Get("bad.key"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Fatalf("expected unknown-key error, got %v", err)
+	}
+	if err := s.Set("bad.key", "x"); err == nil {
+		t.Fatal("expected unknown-key error")
+	}
+}
+
+func TestNewStoreWithNonexistentConfigPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "nested", "config.json")
+	s := &Store{Path: path}
+
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatalf("test config directory already exists: %v", err)
+	}
+	values, err := s.List()
+	if err != nil {
+		t.Fatalf("List() with missing config: %v", err)
+	}
+	if values["mode.default"] != "llm" || values["output.default"] != "cli" {
+		t.Fatalf("List() returned unexpected defaults: %#v", values)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("List() unexpectedly created config file: %v", err)
+	}
+
+	if err := s.Set("user.discord_name", "testuser"); err != nil {
+		t.Fatalf("Set() with missing config directory: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("config file was not created: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatalf("config path is not a regular file: %s", info.Mode())
+	}
+}
+
+func TestInvalidValues(t *testing.T) {
+	s := testStore(t)
+	for _, tc := range [][2]string{{"mode.default", "wrong"}, {"output.default", "wrong"}, {"llm.provider", "wrong"}, {"bot.delay_seconds", "0"}, {"bot.max_chunk_length", "abc"}} {
+		if err := s.Set(tc[0], tc[1]); err == nil {
+			t.Errorf("Set(%q, %q) succeeded", tc[0], tc[1])
+		}
+	}
+}
+
+func TestAtomicWriteLeavesValidConfig(t *testing.T) {
+	s := testStore(t)
+	if err := s.Set("llm.model", "model-x"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(s.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(s.Path) {
+		t.Fatalf("temporary file remains: %v", entries)
+	}
+	if _, err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+}
