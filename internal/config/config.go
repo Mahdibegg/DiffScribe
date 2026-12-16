@@ -233,4 +233,7 @@ func assign(c *Config, k, v string) error {
 	return nil
 }
 
-func (c Config) String() string { b, _ := json.Marshal(c); return strings.TrimSpace(string(b)) }
+func (c Config) String() string {
+	b, _ := json.Marshal(c)
+	return strings.TrimSpace(string(b))
+}
