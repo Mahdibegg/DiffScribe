@@ -18,7 +18,7 @@ import (
 
 var errConfigWarning = errors.New("configuration warning")
 
-type opts struct {
+type optsRoot struct {
 	staged, stdin, jsonOutput, dryRun bool
 }
 
@@ -28,7 +28,7 @@ type runtimeConfig struct {
 
 func NewRootCommand() *cobra.Command {
 	cfgStore := config.NewStore()
-	var cliOptions opts
+	var cliOptions optsRoot
 	var rt runtimeConfig
 	root := &cobra.Command{
 		Use:           "gmd",
@@ -52,7 +52,7 @@ func NewRootCommand() *cobra.Command {
 	return root
 }
 
-func resolveRuntime(cmd *cobra.Command, cfgStore *config.Store, cliOptions *opts, rt *runtimeConfig) error {
+func resolveRuntime(cmd *cobra.Command, cfgStore *config.Store, cliOptions *optsRoot, rt *runtimeConfig) error {
 	cfg, err := cfgStore.Load()
 	if err != nil {
 		return err
