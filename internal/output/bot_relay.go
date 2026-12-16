@@ -15,22 +15,22 @@ import (
 
 const EndOfDiffMarker = "<<<GMD_END_OF_DIFF_7f3a>>>"
 
+const (
+	botChunkLimit = 1980
+	botChunkDelay = time.Second
+)
+
 type BotRelay struct {
-	WebhookURL                   string
-	MaxChunkLength, DelaySeconds int
-	Client                       *http.Client
-	Sleep                        func(context.Context, time.Duration) error
+	WebhookURL string
+	Client     *http.Client
+	Sleep      func(context.Context, time.Duration) error
 }
 
 func (b BotRelay) Send(ctx context.Context, diff string) error {
 	if b.WebhookURL == "" {
 		return fmt.Errorf("discord.webhook_url is required")
 	}
-	limit := b.MaxChunkLength
-	if limit <= 0 {
-		limit = 1980
-	}
-	chunks := chunk(diff, limit)
+	chunks := chunk(diff, botChunkLimit)
 	chunks = append(chunks, EndOfDiffMarker)
 	client := b.Client
 	if client == nil {
@@ -50,8 +50,8 @@ func (b BotRelay) Send(ctx context.Context, diff string) error {
 		}
 	}
 	for i, s := range chunks {
-		if i > 0 && b.DelaySeconds > 0 {
-			if err := sleep(ctx, time.Duration(b.DelaySeconds)*time.Second); err != nil {
+		if i > 0 {
+			if err := sleep(ctx, botChunkDelay); err != nil {
 				return err
 			}
 		}

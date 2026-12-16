@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/mahdi/DiffScribe/internal/config"
 	gitdiff "github.com/mahdi/DiffScribe/internal/git"
@@ -12,95 +16,184 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var errConfigWarning = errors.New("configuration warning")
+
+const (
+	modeLLM       = "llm"
+	modeBot       = "bot"
+	providerLocal = "local"
+	outputCLI     = "cli"
+	outputDiscord = "discord"
+)
+
+type rootFlags struct {
+	staged, stdin, jsonOutput, dryRun bool
+	mode, provider, model, output     string
+}
+
+type runtimePlan struct {
+	cfg                           config.Config
+	mode, provider, model, output string
+}
+
+// runtimeConfig and validateModeConfig retain the package's existing test seam.
+type runtimeConfig struct {
+	cfg                        config.Config
+	mode, provider, model, out string
+}
+
+func validateModeConfig(errOut io.Writer, rt runtimeConfig) error {
+	return validateRuntime(errOut, runtimePlan{cfg: rt.cfg, mode: rt.mode, provider: rt.provider, model: rt.model, output: rt.out})
+}
+
 func NewRootCommand() *cobra.Command {
-	cfgStore := config.NewStore()
-	var staged, stdin, jsonOutput, dryRun bool
-	var mode, provider, model, out string
-	root := &cobra.Command{Use: "gmd", Short: "Generate structured Git commit messages", SilenceUsage: true, RunE: func(cmd *cobra.Command, args []string) error {
-		cfg, err := cfgStore.Load()
-		if err != nil {
-			return err
-		}
-		if !cmd.Flags().Changed("mode") {
-			mode = cfg.Mode.Default
-		}
-		if !cmd.Flags().Changed("provider") {
-			provider = cfg.LLM.Provider
-		}
-		if !cmd.Flags().Changed("model") {
-			model = cfg.LLM.Model
-		}
-		if !cmd.Flags().Changed("output") {
-			out = cfg.Output.Default
-		}
-		if mode != "llm" && mode != "bot" {
-			return fmt.Errorf("invalid mode %q: expected llm or bot", mode)
-		}
-		if out != "cli" && out != "discord" {
-			return fmt.Errorf("invalid output %q: expected cli or discord", out)
-		}
-		if mode == "llm" && out == "discord" && cfg.Discord.WebhookURL == "" {
-			return fmt.Errorf("discord.webhook_url is required; configure it with: gmd config discord.webhook_url <url>")
-		}
-		if provider != "groq" && provider != "local" {
-			return fmt.Errorf("invalid provider %q: expected groq or local", provider)
-		}
-		diff, err := gitdiff.Read(cmd.Context(), gitdiff.Options{Staged: staged, ReadStdin: stdin, Stdin: cmd.InOrStdin()})
-		if err != nil {
-			return err
-		}
-		if dryRun {
-			if provider == "local" {
-				hardware.WarnIfInsufficient(model)
+	store := config.NewStore()
+	var flags rootFlags
+	root := &cobra.Command{Use: "gmd", Short: "Generate structured Git commit messages", SilenceUsage: true, SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			plan, err := resolveRuntime(cmd, store, flags)
+			if err != nil {
+				return err
 			}
-			plan := struct {
-				Mode         string   `json:"mode"`
-				Provider     string   `json:"provider"`
-				Model        string   `json:"model"`
-				Output       string   `json:"output"`
-				FilesChanged int      `json:"files_changed"`
-				Files        []string `json:"files"`
-				Added        int      `json:"added"`
-				Removed      int      `json:"removed"`
-			}{mode, provider, model, out, len(diff.Files), diff.Files, diff.Added, diff.Removed}
-			if jsonOutput {
-				encoder := json.NewEncoder(cmd.OutOrStdout())
-				encoder.SetEscapeHTML(false)
-				return encoder.Encode(plan)
+			if err := validateRuntime(cmd.ErrOrStderr(), plan); err != nil {
+				return err
 			}
-			return output.DryRun(cmd.OutOrStdout(), output.DryRunPlan{Mode: mode, Provider: provider, Model: model, Output: out, FilesChanged: len(diff.Files), Files: diff.Files, Added: diff.Added, Removed: diff.Removed})
-		}
-		if mode == "bot" {
-			return (output.BotRelay{WebhookURL: cfg.Discord.WebhookURL, MaxChunkLength: cfg.Bot.MaxChunkLength, DelaySeconds: cfg.Bot.DelaySeconds}).Send(cmd.Context(), diff.RawBody)
-		}
-		var p llm.Provider
-		if provider == "local" {
-			hardware.WarnIfInsufficient(model)
-			p = &llm.Local{BaseURL: cfg.LLM.LocalURL, Model: model}
-		} else {
-			p = llm.NewGroq(model)
-		}
-		result, err := (llm.Analyzer{Provider: p}).Analyze(cmd.Context(), diff)
-		if err != nil {
-			return err
-		}
-		if jsonOutput {
-			return output.JSON(cmd.OutOrStdout(), result)
-		}
-		if out == "discord" {
-			return (output.Discord{WebhookURL: cfg.Discord.WebhookURL}).Send(cmd.Context(), result)
-		}
-		return output.CLI(cmd.OutOrStdout(), result)
-	}}
-	root.Flags().BoolVar(&staged, "staged", false, "Analyze staged changes")
-	root.Flags().BoolVar(&stdin, "stdin", false, "Read a unified diff from stdin")
-	root.Flags().StringVar(&mode, "mode", "", "Execution mode: llm or bot")
-	root.Flags().StringVar(&provider, "provider", "", "LLM provider: groq or local")
-	root.Flags().StringVar(&model, "model", "", "LLM model name")
-	root.Flags().StringVar(&out, "output", "", "Output: cli or discord")
-	root.Flags().BoolVar(&jsonOutput, "json", false, "Write machine-readable JSON")
-	root.Flags().BoolVar(&dryRun, "dry-run", false, "Show the generated payload without sending it")
+			diff, err := gitdiff.Read(cmd.Context(), gitdiff.Options{Staged: flags.staged, ReadStdin: flags.stdin, Stdin: cmd.InOrStdin()})
+			if err != nil {
+				return err
+			}
+			if flags.dryRun {
+				return runDryRun(cmd.OutOrStdout(), cmd.ErrOrStderr(), plan, diff, flags.jsonOutput)
+			}
+			if plan.mode == modeBot {
+				return runBotMode(cmd.Context(), plan, diff)
+			}
+			return runLLMMode(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), plan, diff, flags.jsonOutput)
+		},
+	}
+	root.Flags().BoolVar(&flags.staged, "staged", false, "Analyze staged changes")
+	root.Flags().BoolVar(&flags.stdin, "stdin", false, "Read a unified diff from stdin")
+	root.Flags().StringVar(&flags.mode, "mode", "", "Execution mode: llm or bot")
+	root.Flags().StringVar(&flags.provider, "provider", "", "LLM provider")
+	root.Flags().StringVar(&flags.model, "model", "", "LLM model name")
+	root.Flags().StringVar(&flags.output, "output", "", "Output: cli or discord")
+	root.Flags().BoolVar(&flags.jsonOutput, "json", false, "Write machine-readable JSON")
+	root.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Show the generated payload without sending it")
 	root.AddCommand(newConfigCommand())
 	root.AddCommand(newManCommand())
 	return root
+}
+
+func resolveRuntime(cmd *cobra.Command, store *config.Store, flags rootFlags) (runtimePlan, error) {
+	cfg, err := store.Load()
+	if err != nil {
+		return runtimePlan{}, err
+	}
+	plan := runtimePlan{cfg: cfg, mode: cfg.Mode.Default, provider: cfg.LLM.Provider, model: cfg.LLM.Model, output: cfg.Output.Default}
+	if cmd.Flags().Changed("mode") {
+		plan.mode = flags.mode
+	}
+	if cmd.Flags().Changed("provider") {
+		plan.provider = flags.provider
+	}
+	if cmd.Flags().Changed("model") {
+		plan.model = flags.model
+	}
+	if cmd.Flags().Changed("output") {
+		plan.output = flags.output
+	}
+	if plan.mode != modeLLM && plan.mode != modeBot {
+		return runtimePlan{}, fmt.Errorf("invalid mode %q: expected llm or bot", plan.mode)
+	}
+	if plan.output != outputCLI && plan.output != outputDiscord {
+		return runtimePlan{}, fmt.Errorf("invalid output %q: expected cli or discord", plan.output)
+	}
+	if !contains(llm.SupportedProviders(), plan.provider) {
+		return runtimePlan{}, fmt.Errorf("invalid provider %q: expected %s", plan.provider, strings.Join(llm.SupportedProviders(), " or "))
+	}
+	return plan, nil
+}
+
+func validateRuntime(errOut io.Writer, plan runtimePlan) error {
+	if plan.mode == modeLLM {
+		if msg := llm.ValidateProvider(llm.ProviderConfig{Provider: plan.provider, Model: plan.model, LocalURL: plan.cfg.LLM.LocalURL}); msg != "" {
+			return warnConfig(errOut, msg)
+		}
+		if plan.output == outputDiscord && strings.TrimSpace(plan.cfg.Discord.WebhookURL) == "" {
+			return warnConfig(errOut, "discord.webhook_url is not set. Configure one with `gmd config discord.webhook_url <url>`.")
+		}
+		return nil
+	}
+	var missing []string
+	if strings.TrimSpace(plan.cfg.Discord.WebhookURL) == "" {
+		missing = append(missing, "discord.webhook_url (gmd config discord.webhook_url <url>)")
+	}
+	if strings.TrimSpace(plan.cfg.Discord.ChannelID) == "" {
+		missing = append(missing, "discord.channel_id (gmd config discord.channel_id <id>)")
+	}
+	if len(missing) > 0 {
+		return warnConfig(errOut, "bot mode requires "+strings.Join(missing, " and ")+".")
+	}
+	return nil
+}
+
+func runDryRun(stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, jsonOut bool) error {
+	if plan.mode == modeLLM && plan.provider == providerLocal {
+		hardware.Warn(stderr, plan.model, hardware.TotalRAM)
+	}
+	dry := output.DryRunPlan{Mode: plan.mode, Provider: plan.provider, Model: plan.model, Output: plan.output, FilesChanged: len(diff.Files), Files: diff.Files, Added: diff.Added, Removed: diff.Removed}
+	if jsonOut {
+		encoder := json.NewEncoder(stdout)
+		encoder.SetEscapeHTML(false)
+		return encoder.Encode(struct {
+			Mode         string   `json:"mode"`
+			Provider     string   `json:"provider"`
+			Model        string   `json:"model"`
+			Output       string   `json:"output"`
+			FilesChanged int      `json:"files_changed"`
+			Files        []string `json:"files"`
+			Added        int      `json:"added"`
+			Removed      int      `json:"removed"`
+		}{dry.Mode, dry.Provider, dry.Model, dry.Output, dry.FilesChanged, dry.Files, dry.Added, dry.Removed})
+	}
+	return output.DryRun(stdout, dry)
+}
+
+func runBotMode(ctx context.Context, plan runtimePlan, diff gitdiff.Diff) error {
+	return (output.BotRelay{WebhookURL: plan.cfg.Discord.WebhookURL}).Send(ctx, diff.RawBody)
+}
+
+func runLLMMode(ctx context.Context, stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, jsonOut bool) error {
+	if plan.provider == providerLocal {
+		hardware.Warn(stderr, plan.model, hardware.TotalRAM)
+	}
+	provider, err := llm.NewProvider(llm.ProviderConfig{Provider: plan.provider, Model: plan.model, LocalURL: plan.cfg.LLM.LocalURL})
+	if err != nil {
+		return err
+	}
+	result, err := (llm.Analyzer{Provider: provider}).Analyze(ctx, diff)
+	if err != nil {
+		return err
+	}
+	if jsonOut {
+		return output.JSON(stdout, result)
+	}
+	if plan.output == outputDiscord {
+		return (output.Discord{WebhookURL: plan.cfg.Discord.WebhookURL}).Send(ctx, result)
+	}
+	return output.CLI(stdout, result)
+}
+
+func contains(values []string, value string) bool {
+	for _, item := range values {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+func warnConfig(w io.Writer, message string) error {
+	fmt.Fprintf(w, "\x1b[31mWARNING: %s\x1b[0m\n", message)
+	return errConfigWarning
 }

@@ -46,7 +46,10 @@ func main() {
 	if token == "" {
 		log.Fatal("DISCORD_TOKEN is required")
 	}
-	provider := llm.NewGroq(cfg.LLM.Model)
+	provider, err := llm.NewProvider(llm.ProviderConfig{Provider: cfg.LLM.Provider, Model: cfg.LLM.Model, LocalURL: cfg.LLM.LocalURL})
+	if err != nil {
+		log.Fatal(err)
+	}
 	b := &bot{channel: cfg.Discord.ChannelID, analyze: llm.Analyzer{Provider: provider}, buffers: make(map[string]*buffer)}
 	session, err := discordgo.New("Bot " + token)
 	if err != nil {

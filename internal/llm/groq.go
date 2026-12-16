@@ -33,7 +33,7 @@ func (g *Groq) Complete(ctx context.Context, prompt string) (string, error) {
 		endpoint = GroqEndpoint
 	}
 	model := g.Model
-	if model == "" {
+	if strings.TrimSpace(model) == "" || strings.EqualFold(strings.TrimSpace(model), "none") {
 		model = "openai/gpt-oss-20b"
 	}
 	body, _ := json.Marshal(map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": prompt}}})

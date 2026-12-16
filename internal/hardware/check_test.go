@@ -18,7 +18,7 @@ func TestWarning(t *testing.T) {
 	var b bytes.Buffer
 	Warn(&b, "llama3:70b", func() (uint64, error) { return 8 * gib, nil })
 	s := b.String()
-	if !strings.Contains(s, "\x1b[31m") || !strings.Contains(s, "Warning") {
+	if !strings.Contains(s, "\x1b[31mWARNING:") || !strings.HasSuffix(s, "\x1b[0m\n") {
 		t.Fatalf("warning = %q", s)
 	}
 	b.Reset()

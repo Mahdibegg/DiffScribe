@@ -29,9 +29,6 @@ func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 		base += "/v1/chat/completions"
 	}
 	model := l.Model
-	if model == "" {
-		model = "openai/gpt-oss-20b"
-	}
 	body, _ := json.Marshal(map[string]any{
 		"model":           model,
 		"messages":        []map[string]string{{"role": "user", "content": prompt}},
