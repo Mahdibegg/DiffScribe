@@ -46,7 +46,15 @@ func main() {
 	if token == "" {
 		log.Fatal("DISCORD_TOKEN is required")
 	}
-	provider := llm.NewGroq(cfg.LLM.Model)
+	var provider llm.Provider
+	if cfg.LLM.Provider == "local" {
+		if model := strings.TrimSpace(cfg.LLM.Model); model == "" || strings.EqualFold(model, "none") {
+			fmt.Fprintln(os.Stderr, "\x1b[31mWARNING: no local LLM model is set. Configure one with `gmd config llm.model <model>`.\x1b[0m")
+		}
+		provider = &llm.Local{BaseURL: cfg.LLM.LocalURL, Model: cfg.LLM.Model}
+	} else {
+		provider = llm.NewGroq(cfg.LLM.Model)
+	}
 	b := &bot{channel: cfg.Discord.ChannelID, analyze: llm.Analyzer{Provider: provider}, buffers: make(map[string]*buffer)}
 	session, err := discordgo.New("Bot " + token)
 	if err != nil {

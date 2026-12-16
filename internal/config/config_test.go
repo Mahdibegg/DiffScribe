@@ -15,7 +15,7 @@ func testStore(t *testing.T) *Store {
 
 func TestDefaults(t *testing.T) {
 	c := Defaults()
-	if c.Mode.Default != "llm" || c.Output.Default != "cli" || c.LLM.Provider != "groq" || c.LLM.Model != "openai/gpt-oss-20b" || c.LLM.LocalURL != "http://localhost:11434" || c.Bot.MaxChunkLength != 1980 || c.Bot.DelaySeconds != 1 {
+	if c.Mode.Default != "llm" || c.Output.Default != "cli" || c.LLM.Provider != "local" || c.LLM.Model != "None" || c.LLM.LocalURL != "http://localhost:11434" {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 }
@@ -59,7 +59,7 @@ func TestListAndUnknownKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(values) != len(Keys()) || values["bot.max_chunk_length"] != "1980" {
+	if len(values) != len(Keys()) {
 		t.Fatalf("unexpected list: %#v", values)
 	}
 	if _, err := s.Get("bad.key"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
@@ -67,6 +67,14 @@ func TestListAndUnknownKeys(t *testing.T) {
 	}
 	if err := s.Set("bad.key", "x"); err == nil {
 		t.Fatal("expected unknown-key error")
+	}
+	for _, key := range []string{"bot.max_chunk_length", "bot.delay_seconds"} {
+		if _, err := s.Get(key); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+			t.Errorf("Get(%q) error = %v", key, err)
+		}
+		if err := s.Set(key, "1"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+			t.Errorf("Set(%q) error = %v", key, err)
+		}
 	}
 }
 
@@ -102,7 +110,7 @@ func TestNewStoreWithNonexistentConfigPath(t *testing.T) {
 
 func TestInvalidValues(t *testing.T) {
 	s := testStore(t)
-	for _, tc := range [][2]string{{"mode.default", "wrong"}, {"output.default", "wrong"}, {"llm.provider", "wrong"}, {"bot.delay_seconds", "0"}, {"bot.max_chunk_length", "abc"}} {
+	for _, tc := range [][2]string{{"mode.default", "wrong"}, {"output.default", "wrong"}, {"llm.provider", "wrong"}} {
 		if err := s.Set(tc[0], tc[1]); err == nil {
 			t.Errorf("Set(%q, %q) succeeded", tc[0], tc[1])
 		}

@@ -94,5 +94,5 @@ func Warn(w io.Writer, model string, detect func() (uint64, error)) {
 	if err != nil || available >= required {
 		return
 	}
-	fmt.Fprintf(w, "\x1b[31mWarning: model %s may need %d GB RAM; detected %.1f GB. The model will still be invoked.\x1b[0m\n", model, required/gib, float64(available)/float64(gib))
+	fmt.Fprintf(w, "\x1b[31mWARNING: model %s may need %d GB RAM; detected %.1f GB. The model will still be invoked.\x1b[0m\n", model, required/gib, float64(available)/float64(gib))
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -29,26 +28,20 @@ type Config struct {
 	User struct {
 		DiscordName string `json:"discord_name"`
 	} `json:"user"`
-	Bot struct {
-		MaxChunkLength int `json:"max_chunk_length"`
-		DelaySeconds   int `json:"delay_seconds"`
-	} `json:"bot"`
 }
 
 func Defaults() Config {
 	var c Config
 	c.Mode.Default = "llm"
 	c.Output.Default = "cli"
-	c.LLM.Provider = "groq"
-	c.LLM.Model = "openai/gpt-oss-20b"
+	c.LLM.Provider = "local"
+	c.LLM.Model = "None"
 	c.LLM.LocalURL = "http://localhost:11434"
-	c.Bot.MaxChunkLength = 1980
-	c.Bot.DelaySeconds = 1
 	return c
 }
 
 func Keys() []string {
-	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "discord.webhook_url", "discord.channel_id", "user.discord_name", "bot.max_chunk_length", "bot.delay_seconds"}
+	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "discord.webhook_url", "discord.channel_id", "user.discord_name"}
 }
 
 type Store struct{ Path string }
@@ -191,11 +184,6 @@ func validate(key, value string) error {
 		if value != "groq" && value != "local" {
 			return fmt.Errorf("invalid value %q for %s: expected groq or local", value, key)
 		}
-	case "bot.max_chunk_length", "bot.delay_seconds":
-		n, err := strconv.Atoi(value)
-		if err != nil || n <= 0 {
-			return fmt.Errorf("invalid value %q for %s: expected a positive integer", value, key)
-		}
 	}
 	return nil
 }
@@ -217,10 +205,6 @@ func get(c Config, k string) string {
 		return c.Discord.ChannelID
 	case "user.discord_name":
 		return c.User.DiscordName
-	case "bot.max_chunk_length":
-		return strconv.Itoa(c.Bot.MaxChunkLength)
-	case "bot.delay_seconds":
-		return strconv.Itoa(c.Bot.DelaySeconds)
 	default:
 		return ""
 	}
@@ -243,12 +227,6 @@ func assign(c *Config, k, v string) error {
 		c.Discord.ChannelID = v
 	case "user.discord_name":
 		c.User.DiscordName = v
-	case "bot.max_chunk_length":
-		n, _ := strconv.Atoi(v)
-		c.Bot.MaxChunkLength = n
-	case "bot.delay_seconds":
-		n, _ := strconv.Atoi(v)
-		c.Bot.DelaySeconds = n
 	default:
 		return fmt.Errorf("unknown configuration key %q", k)
 	}

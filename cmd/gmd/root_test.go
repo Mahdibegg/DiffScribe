@@ -115,15 +115,210 @@ func TestOutputFlagOverridesConfiguredDefault(t *testing.T) {
 }
 
 func TestDiscordOutputRequiresWebhookConfiguration(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `{"commit":"fix: repair issue","summary":"Repair the issue"}`}}}})
+	}))
+	defer server.Close()
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"local","model":"test-model"}}`), 0600); err != nil {
+	config := `{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"local","model":"test-model","local_url":"` + server.URL + `"}}`
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GMD_CONFIG_PATH", path)
 	cmd := NewRootCommand()
-	cmd.SetArgs([]string{"--output", "discord"})
+	cmd.SetArgs([]string{"--output", "discord", "--stdin"})
+	cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
 	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "gmd config discord.webhook_url <url>") {
+	if err == nil || err != errConfigWarning || !strings.Contains(stderr.String(), "\x1b[31mWARNING: discord.webhook_url is not set") {
 		t.Fatalf("error = %v", err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("pre-flight failure wrote stdout: %q", stdout.String())
+	}
+}
+
+func TestZeroConfigDryRunUsesLocalDefaultsAndWarnsOnStderr(t *testing.T) {
+	t.Setenv("GMD_CONFIG_PATH", filepath.Join(t.TempDir(), "missing", "config.json"))
+	t.Setenv("GROQ_API_KEY", "")
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--dry-run", "--json", "--stdin"})
+	cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	if err == nil {
+		t.Fatal("expected pre-flight configuration error")
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("pre-flight failure wrote stdout: %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "\x1b[31mWARNING: no local LLM model is set") || !strings.Contains(stderr.String(), "gmd config llm.model <model>") || !strings.Contains(stderr.String(), "--model <model>") {
+		t.Fatalf("missing unset-model warning in stderr: %q", stderr.String())
+	}
+}
+
+func TestDryRunDoesNotRequireWebhookOrGroqKey(t *testing.T) {
+	t.Setenv("GMD_CONFIG_PATH", filepath.Join(t.TempDir(), "missing", "config.json"))
+	t.Setenv("GROQ_API_KEY", "test-key")
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"llm":{"provider":"local","model":"test-model"},"discord":{"webhook_url":"https://example.invalid/hook","channel_id":"123"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GMD_CONFIG_PATH", configPath)
+	for _, args := range [][]string{{"--dry-run", "--output", "discord"}, {"--dry-run", "--provider", "groq"}, {"--dry-run", "--mode", "bot"}} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			cmd := NewRootCommand()
+			cmd.SetArgs(append(args, "--json", "--stdin"))
+			cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("execute: %v (stderr: %s)", err, stderr.String())
+			}
+			if !json.Valid(stdout.Bytes()) {
+				t.Fatalf("invalid JSON output: %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestLiveLocalUnsetModelBlocksBeforeJSONOrHTTP(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	config := `{"llm":{"provider":"local","model":"None","local_url":"` + server.URL + `"}}`
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GMD_CONFIG_PATH", configPath)
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--json", "--stdin"})
+	cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	if err == nil {
+		t.Fatal("expected pre-flight configuration error")
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("pre-flight failure wrote stdout: %q", stdout.String())
+	}
+	if requests != 0 {
+		t.Fatalf("pre-flight failure made %d HTTP requests", requests)
+	}
+	if !strings.Contains(stderr.String(), "\x1b[31mWARNING: no local LLM model is set") {
+		t.Fatalf("missing warning in stderr: %q", stderr.String())
+	}
+}
+
+func TestPreflightRejectsMissingLocalModelForLiveDryRunAndJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		model string
+		args  []string
+	}{{"live-none", "None", []string{"--stdin"}}, {"dry-run-empty", "", []string{"--dry-run", "--stdin"}}, {"json-none", "None", []string{"--dry-run", "--json", "--stdin"}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+			configPath := filepath.Join(t.TempDir(), "config.json")
+			config := `{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"local","model":"` + tc.model + `","local_url":"` + server.URL + `"}}`
+			if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GMD_CONFIG_PATH", configPath)
+			cmd := NewRootCommand()
+			cmd.SetArgs(tc.args)
+			cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			if err := cmd.Execute(); err == nil {
+				t.Fatal("expected pre-flight configuration error")
+			}
+			if stdout.Len() != 0 || requests != 0 {
+				t.Fatalf("stdout=%q HTTP requests=%d", stdout.String(), requests)
+			}
+			if !strings.HasPrefix(stderr.String(), "\x1b[31mWARNING:") {
+				t.Fatalf("stderr = %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestPreflightRejectsGroqWithoutAPIKeyForLiveAndDryRun(t *testing.T) {
+	for _, args := range [][]string{{"--stdin"}, {"--dry-run", "--json", "--stdin"}} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			t.Setenv("GROQ_API_KEY", "  ")
+			configPath := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(configPath, []byte(`{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"groq","model":"llama"}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GMD_CONFIG_PATH", configPath)
+			cmd := NewRootCommand()
+			cmd.SetArgs(args)
+			cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			if err := cmd.Execute(); err == nil {
+				t.Fatal("expected pre-flight configuration error")
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("pre-flight failure wrote stdout: %q", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), "\x1b[31mWARNING: GROQ_API_KEY is not set") {
+				t.Fatalf("stderr = %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestPreflightRejectsBotModeWithoutWebhookOrChannel(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config string
+		want   []string
+	}{{"both", `{}`, []string{"discord.webhook_url", "discord.channel_id"}}, {"channel", `{"discord":{"webhook_url":"https://example.invalid/hook"}}`, []string{"discord.channel_id"}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(configPath, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GMD_CONFIG_PATH", configPath)
+			cmd := NewRootCommand()
+			cmd.SetArgs([]string{"--mode", "bot", "--dry-run", "--json", "--stdin"})
+			cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			if err := cmd.Execute(); err != errConfigWarning {
+				t.Fatalf("execute error = %v", err)
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("pre-flight failure wrote stdout: %q", stdout.String())
+			}
+			if !strings.HasPrefix(stderr.String(), "\x1b[31mWARNING:") || !strings.Contains(stderr.String(), "gmd config") {
+				t.Fatalf("stderr = %q", stderr.String())
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("stderr = %q, missing %q", stderr.String(), want)
+				}
+			}
+		})
 	}
 }
