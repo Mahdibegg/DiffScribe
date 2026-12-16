@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -320,5 +321,22 @@ func TestPreflightRejectsBotModeWithoutWebhookOrChannel(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestValidateModeConfig(t *testing.T) {
+	var stderr bytes.Buffer
+	rt := runtimeConfig{
+		mode:     modeLLM,
+		provider: providerLocal,
+		model:    "None",
+	}
+
+	err := validateModeConfig(&stderr, rt)
+	if !errors.Is(err, errConfigWarning) {
+		t.Fatalf("got error %v, want %v", err, errConfigWarning)
+	}
+	if !strings.Contains(stderr.String(), "\x1b[31mWARNING:") {
+		t.Fatalf("stderr = %q, want red WARNING", stderr.String())
 	}
 }

@@ -18,12 +18,27 @@ import (
 
 var errConfigWarning = errors.New("configuration warning")
 
+const (
+	modeLLM = "llm"
+	modeBot = "bot"
+
+	providerLocal = "local"
+	providerGroq  = "groq"
+
+	outputCLI     = "cli"
+	outputDiscord = "discord"
+)
+
 type optsRoot struct {
 	staged, stdin, jsonOutput, dryRun bool
 }
 
 type runtimeConfig struct {
-	mode, provider, model, out string
+	cfg      config.Config
+	mode     string
+	provider string
+	model    string
+	out      string
 }
 
 func NewRootCommand() *cobra.Command {
@@ -52,22 +67,28 @@ func NewRootCommand() *cobra.Command {
 	return root
 }
 
-func resolveRuntime(cmd *cobra.Command, cfgStore *config.Store, cliOptions *optsRoot, rt *runtimeConfig) error {
+func resolveRuntime(
+	cmd *cobra.Command,
+	cfgStore *config.Store,
+	cliOptions *optsRoot,
+	rt *runtimeConfig,
+) error {
 	cfg, err := cfgStore.Load()
 	if err != nil {
 		return err
 	}
+	rt.cfg = cfg
 	if !cmd.Flags().Changed("mode") {
-		rt.mode = cfg.Mode.Default
+		rt.mode = rt.cfg.Mode.Default
 	}
 	if !cmd.Flags().Changed("provider") {
-		rt.provider = cfg.LLM.Provider
+		rt.provider = rt.cfg.LLM.Provider
 	}
 	if !cmd.Flags().Changed("model") {
-		rt.model = cfg.LLM.Model
+		rt.model = rt.cfg.LLM.Model
 	}
 	if !cmd.Flags().Changed("output") {
-		rt.out = cfg.Output.Default
+		rt.out = rt.cfg.Output.Default
 	}
 	if rt.mode != "llm" && rt.mode != "bot" {
 		return fmt.Errorf("invalid mode %q: expected llm or bot", rt.mode)
@@ -78,7 +99,7 @@ func resolveRuntime(cmd *cobra.Command, cfgStore *config.Store, cliOptions *opts
 	if rt.provider != "groq" && rt.provider != "local" {
 		return fmt.Errorf("invalid provider %q: expected groq or local", rt.provider)
 	}
-	if err := validateModeConfig(cmd, cfg, rt.mode, rt.provider, rt.model, rt.out); err != nil {
+	if err := validateModeConfig(cmd.ErrOrStderr(), *rt); err != nil {
 		return err
 	}
 	diff, err := gitdiff.Read(
@@ -132,14 +153,14 @@ func resolveRuntime(cmd *cobra.Command, cfgStore *config.Store, cliOptions *opts
 
 	// Route plan to discord to chunk buffer and process through the bot
 	if rt.mode == "bot" {
-		return (output.BotRelay{WebhookURL: cfg.Discord.WebhookURL}).Send(cmd.Context(), diff.RawBody)
+		return (output.BotRelay{WebhookURL: rt.cfg.Discord.WebhookURL}).Send(cmd.Context(), diff.RawBody)
 	}
 
 	// Route plan to cli parse plan
 	var p llm.Provider
 	if rt.provider == "local" {
 		hardware.Warn(cmd.ErrOrStderr(), rt.model, hardware.TotalRAM)
-		p = &llm.Local{BaseURL: cfg.LLM.LocalURL, Model: rt.model}
+		p = &llm.Local{BaseURL: rt.cfg.LLM.LocalURL, Model: rt.model}
 	} else {
 		p = llm.NewGroq(rt.model)
 	}
@@ -153,40 +174,47 @@ func resolveRuntime(cmd *cobra.Command, cfgStore *config.Store, cliOptions *opts
 		return output.JSON(cmd.OutOrStdout(), result)
 	}
 	if rt.out == "discord" {
-		if cfg.Discord.WebhookURL == "" {
+		if rt.cfg.Discord.WebhookURL == "" {
 			return fmt.Errorf("discord.webhook_url is required; configure it with: gmd config discord.webhook_url <url>")
 		}
-		return (output.Discord{WebhookURL: cfg.Discord.WebhookURL}).Send(cmd.Context(), result)
+		return (output.Discord{WebhookURL: rt.cfg.Discord.WebhookURL}).Send(cmd.Context(), result)
 	}
 
 	return output.CLI(cmd.OutOrStdout(), result)
 }
 
-func validateModeConfig(cmd *cobra.Command, cfg config.Config, mode, provider, model, out string) error {
-	model = strings.TrimSpace(model)
-	if mode == "llm" {
-		if provider == "local" && (model == "" || strings.EqualFold(model, "none")) {
-			return warnConfig(cmd.ErrOrStderr(), "no local LLM model is set. Configure one with `gmd config llm.model <model>` or pass `--model <model>`.")
+func validateModeConfig(errOut io.Writer, rt runtimeConfig) error {
+	model := strings.TrimSpace(rt.model)
+
+	switch rt.mode {
+	case modeLLM:
+		if rt.provider == providerLocal && (model == "" || strings.EqualFold(model, "none")) {
+			return warnConfig(errOut, "no local LLM model is set. Configure one with `gmd config llm.model <model>` or pass `--model <model>`.")
 		}
-		if provider == "groq" && strings.TrimSpace(os.Getenv("GROQ_API_KEY")) == "" {
-			return warnConfig(cmd.ErrOrStderr(), "GROQ_API_KEY is not set. Export GROQ_API_KEY or switch to the local provider (`gmd config llm.provider local`).")
+		if rt.provider == providerGroq && strings.TrimSpace(os.Getenv("GROQ_API_KEY")) == "" {
+			return warnConfig(errOut, "GROQ_API_KEY is not set. Export GROQ_API_KEY or switch to the local provider (`gmd config llm.provider local`).")
 		}
-		if out == "discord" && strings.TrimSpace(cfg.Discord.WebhookURL) == "" {
-			return warnConfig(cmd.ErrOrStderr(), "discord.webhook_url is not set. Configure one with `gmd config discord.webhook_url <url>`.")
+		if rt.out == outputDiscord && strings.TrimSpace(rt.cfg.Discord.WebhookURL) == "" {
+			return warnConfig(errOut, "discord.webhook_url is not set. Configure one with `gmd config discord.webhook_url <url>`.")
 		}
 		return nil
+
+	case modeBot:
+		var missing []string
+		if strings.TrimSpace(rt.cfg.Discord.WebhookURL) == "" {
+			missing = append(missing, "discord.webhook_url (gmd config discord.webhook_url <url>)")
+		}
+		if strings.TrimSpace(rt.cfg.Discord.ChannelID) == "" {
+			missing = append(missing, "discord.channel_id (gmd config discord.channel_id <id>)")
+		}
+		if len(missing) > 0 {
+			return warnConfig(errOut, "bot mode requires "+strings.Join(missing, " and ")+".")
+		}
+		return nil
+
+	default:
+		return fmt.Errorf("invalid mode %q: expected %s or %s", rt.mode, modeLLM, modeBot)
 	}
-	missing := make([]string, 0, 2)
-	if strings.TrimSpace(cfg.Discord.WebhookURL) == "" {
-		missing = append(missing, "discord.webhook_url (gmd config discord.webhook_url <url>)")
-	}
-	if strings.TrimSpace(cfg.Discord.ChannelID) == "" {
-		missing = append(missing, "discord.channel_id (gmd config discord.channel_id <id>)")
-	}
-	if len(missing) > 0 {
-		return warnConfig(cmd.ErrOrStderr(), "bot mode requires "+strings.Join(missing, " and ")+".")
-	}
-	return nil
 }
 
 func warnConfig(w io.Writer, message string) error {
