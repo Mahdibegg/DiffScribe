@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/mahdi/DiffScribe/internal/llm"
 )
 
 type Config struct {
@@ -181,9 +183,12 @@ func validate(key, value string) error {
 			return fmt.Errorf("invalid value %q for %s: expected cli or discord", value, key)
 		}
 	case "llm.provider":
-		if value != "groq" && value != "local" {
-			return fmt.Errorf("invalid value %q for %s: expected groq or local", value, key)
+		for _, provider := range llm.SupportedProviders() {
+			if value == provider {
+				return nil
+			}
 		}
+		return fmt.Errorf("invalid value %q for %s: expected one of %s", value, key, strings.Join(llm.SupportedProviders(), ", "))
 	}
 	return nil
 }

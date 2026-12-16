@@ -1,11 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/mahdi/DiffScribe/internal/config"
@@ -19,101 +19,133 @@ import (
 var errConfigWarning = errors.New("configuration warning")
 
 const (
-	modeLLM = "llm"
-	modeBot = "bot"
-
+	modeLLM       = "llm"
+	modeBot       = "bot"
 	providerLocal = "local"
-	providerGroq  = "groq"
-
 	outputCLI     = "cli"
 	outputDiscord = "discord"
 )
 
-type optsRoot struct {
+type rootFlags struct {
 	staged, stdin, jsonOutput, dryRun bool
+	mode, provider, model, output     string
 }
 
+type runtimePlan struct {
+	cfg                           config.Config
+	mode, provider, model, output string
+}
+
+// runtimeConfig and validateModeConfig retain the package's existing test seam.
 type runtimeConfig struct {
-	cfg      config.Config
-	mode     string
-	provider string
-	model    string
-	out      string
+	cfg                        config.Config
+	mode, provider, model, out string
+}
+
+func validateModeConfig(errOut io.Writer, rt runtimeConfig) error {
+	return validateRuntime(errOut, runtimePlan{cfg: rt.cfg, mode: rt.mode, provider: rt.provider, model: rt.model, output: rt.out})
 }
 
 func NewRootCommand() *cobra.Command {
-	cfgStore := config.NewStore()
-	var cliOptions optsRoot
-	var rt runtimeConfig
-	root := &cobra.Command{
-		Use:           "gmd",
-		Short:         "Generate structured Git commit messages",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return resolveRuntime(cmd, cfgStore, &cliOptions, &rt)
+	store := config.NewStore()
+	var flags rootFlags
+	root := &cobra.Command{Use: "gmd", Short: "Generate structured Git commit messages", SilenceUsage: true, SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			plan, err := resolveRuntime(cmd, store, flags)
+			if err != nil {
+				return err
+			}
+			if err := validateRuntime(cmd.ErrOrStderr(), plan); err != nil {
+				return err
+			}
+			diff, err := gitdiff.Read(cmd.Context(), gitdiff.Options{Staged: flags.staged, ReadStdin: flags.stdin, Stdin: cmd.InOrStdin()})
+			if err != nil {
+				return err
+			}
+			if flags.dryRun {
+				return runDryRun(cmd.OutOrStdout(), cmd.ErrOrStderr(), plan, diff, flags.jsonOutput)
+			}
+			if plan.mode == modeBot {
+				return runBotMode(cmd.Context(), plan, diff)
+			}
+			return runLLMMode(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), plan, diff, flags.jsonOutput)
 		},
 	}
-	root.Flags().BoolVar(&cliOptions.staged, "staged", false, "Analyze staged changes")
-	root.Flags().BoolVar(&cliOptions.stdin, "stdin", false, "Read a unified diff from stdin")
-	root.Flags().StringVar(&rt.mode, "mode", "", "Execution mode: llm or bot")
-	root.Flags().StringVar(&rt.provider, "provider", "", "LLM provider: groq or local")
-	root.Flags().StringVar(&rt.model, "model", "", "LLM model name")
-	root.Flags().StringVar(&rt.out, "output", "", "Output: cli or discord")
-	root.Flags().BoolVar(&cliOptions.jsonOutput, "json", false, "Write machine-readable JSON")
-	root.Flags().BoolVar(&cliOptions.dryRun, "dry-run", false, "Show the generated payload without sending it")
+	root.Flags().BoolVar(&flags.staged, "staged", false, "Analyze staged changes")
+	root.Flags().BoolVar(&flags.stdin, "stdin", false, "Read a unified diff from stdin")
+	root.Flags().StringVar(&flags.mode, "mode", "", "Execution mode: llm or bot")
+	root.Flags().StringVar(&flags.provider, "provider", "", "LLM provider")
+	root.Flags().StringVar(&flags.model, "model", "", "LLM model name")
+	root.Flags().StringVar(&flags.output, "output", "", "Output: cli or discord")
+	root.Flags().BoolVar(&flags.jsonOutput, "json", false, "Write machine-readable JSON")
+	root.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Show the generated payload without sending it")
 	root.AddCommand(newConfigCommand())
 	root.AddCommand(newManCommand())
 	return root
 }
 
-func resolveRuntime(
-	cmd *cobra.Command,
-	cfgStore *config.Store,
-	cliOptions *optsRoot,
-	rt *runtimeConfig,
-) error {
-	cfg, err := cfgStore.Load()
+func resolveRuntime(cmd *cobra.Command, store *config.Store, flags rootFlags) (runtimePlan, error) {
+	cfg, err := store.Load()
 	if err != nil {
-		return err
+		return runtimePlan{}, err
 	}
-	rt.cfg = cfg
-	if !cmd.Flags().Changed("mode") {
-		rt.mode = rt.cfg.Mode.Default
+	plan := runtimePlan{cfg: cfg, mode: cfg.Mode.Default, provider: cfg.LLM.Provider, model: cfg.LLM.Model, output: cfg.Output.Default}
+	if cmd.Flags().Changed("mode") {
+		plan.mode = flags.mode
 	}
-	if !cmd.Flags().Changed("provider") {
-		rt.provider = rt.cfg.LLM.Provider
+	if cmd.Flags().Changed("provider") {
+		plan.provider = flags.provider
 	}
-	if !cmd.Flags().Changed("model") {
-		rt.model = rt.cfg.LLM.Model
+	if cmd.Flags().Changed("model") {
+		plan.model = flags.model
 	}
-	if !cmd.Flags().Changed("output") {
-		rt.out = rt.cfg.Output.Default
+	if cmd.Flags().Changed("output") {
+		plan.output = flags.output
 	}
-	if rt.mode != "llm" && rt.mode != "bot" {
-		return fmt.Errorf("invalid mode %q: expected llm or bot", rt.mode)
+	if plan.mode != modeLLM && plan.mode != modeBot {
+		return runtimePlan{}, fmt.Errorf("invalid mode %q: expected llm or bot", plan.mode)
 	}
-	if rt.out != "cli" && rt.out != "discord" {
-		return fmt.Errorf("invalid output %q: expected cli or discord", rt.out)
+	if plan.output != outputCLI && plan.output != outputDiscord {
+		return runtimePlan{}, fmt.Errorf("invalid output %q: expected cli or discord", plan.output)
 	}
-	if rt.provider != "groq" && rt.provider != "local" {
-		return fmt.Errorf("invalid provider %q: expected groq or local", rt.provider)
+	if !contains(llm.SupportedProviders(), plan.provider) {
+		return runtimePlan{}, fmt.Errorf("invalid provider %q: expected %s", plan.provider, strings.Join(llm.SupportedProviders(), " or "))
 	}
-	if err := validateModeConfig(cmd.ErrOrStderr(), *rt); err != nil {
-		return err
-	}
-	diff, err := gitdiff.Read(
-		cmd.Context(),
-		gitdiff.Options{Staged: cliOptions.staged, ReadStdin: cliOptions.stdin, Stdin: cmd.InOrStdin()},
-	)
-	if err != nil {
-		return err
-	}
-	if cliOptions.dryRun {
-		if rt.mode == "llm" && rt.provider == "local" {
-			hardware.Warn(cmd.ErrOrStderr(), rt.model, hardware.TotalRAM)
+	return plan, nil
+}
+
+func validateRuntime(errOut io.Writer, plan runtimePlan) error {
+	if plan.mode == modeLLM {
+		if msg := llm.ValidateProvider(llm.ProviderConfig{Provider: plan.provider, Model: plan.model, LocalURL: plan.cfg.LLM.LocalURL}); msg != "" {
+			return warnConfig(errOut, msg)
 		}
-		plan := struct {
+		if plan.output == outputDiscord && strings.TrimSpace(plan.cfg.Discord.WebhookURL) == "" {
+			return warnConfig(errOut, "discord.webhook_url is not set. Configure one with `gmd config discord.webhook_url <url>`.")
+		}
+		return nil
+	}
+	var missing []string
+	if strings.TrimSpace(plan.cfg.Discord.WebhookURL) == "" {
+		missing = append(missing, "discord.webhook_url (gmd config discord.webhook_url <url>)")
+	}
+	if strings.TrimSpace(plan.cfg.Discord.ChannelID) == "" {
+		missing = append(missing, "discord.channel_id (gmd config discord.channel_id <id>)")
+	}
+	if len(missing) > 0 {
+		return warnConfig(errOut, "bot mode requires "+strings.Join(missing, " and ")+".")
+	}
+	return nil
+}
+
+func runDryRun(stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, jsonOut bool) error {
+	if plan.mode == modeLLM && plan.provider == providerLocal {
+		hardware.Warn(stderr, plan.model, hardware.TotalRAM)
+	}
+	dry := output.DryRunPlan{Mode: plan.mode, Provider: plan.provider, Model: plan.model, Output: plan.output, FilesChanged: len(diff.Files), Files: diff.Files, Added: diff.Added, Removed: diff.Removed}
+	if jsonOut {
+		encoder := json.NewEncoder(stdout)
+		encoder.SetEscapeHTML(false)
+		return encoder.Encode(struct {
 			Mode         string   `json:"mode"`
 			Provider     string   `json:"provider"`
 			Model        string   `json:"model"`
@@ -122,99 +154,43 @@ func resolveRuntime(
 			Files        []string `json:"files"`
 			Added        int      `json:"added"`
 			Removed      int      `json:"removed"`
-		}{rt.mode,
-			rt.provider,
-			rt.model,
-			rt.out,
-			len(diff.Files),
-			diff.Files,
-			diff.Added,
-			diff.Removed,
-		}
-		if cliOptions.jsonOutput {
-			encoder := json.NewEncoder(cmd.OutOrStdout())
-			encoder.SetEscapeHTML(false)
-			return encoder.Encode(plan)
-		}
-		return output.DryRun(
-			cmd.OutOrStdout(),
-			output.DryRunPlan{
-				Mode:         rt.mode,
-				Provider:     rt.provider,
-				Model:        rt.model,
-				Output:       rt.out,
-				FilesChanged: len(diff.Files),
-				Files:        diff.Files,
-				Added:        diff.Added,
-				Removed:      diff.Removed,
-			},
-		)
+		}{dry.Mode, dry.Provider, dry.Model, dry.Output, dry.FilesChanged, dry.Files, dry.Added, dry.Removed})
 	}
+	return output.DryRun(stdout, dry)
+}
 
-	// Route plan to discord to chunk buffer and process through the bot
-	if rt.mode == "bot" {
-		return (output.BotRelay{WebhookURL: rt.cfg.Discord.WebhookURL}).Send(cmd.Context(), diff.RawBody)
-	}
+func runBotMode(ctx context.Context, plan runtimePlan, diff gitdiff.Diff) error {
+	return (output.BotRelay{WebhookURL: plan.cfg.Discord.WebhookURL}).Send(ctx, diff.RawBody)
+}
 
-	// Route plan to cli parse plan
-	var p llm.Provider
-	if rt.provider == "local" {
-		hardware.Warn(cmd.ErrOrStderr(), rt.model, hardware.TotalRAM)
-		p = &llm.Local{BaseURL: rt.cfg.LLM.LocalURL, Model: rt.model}
-	} else {
-		p = llm.NewGroq(rt.model)
+func runLLMMode(ctx context.Context, stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, jsonOut bool) error {
+	if plan.provider == providerLocal {
+		hardware.Warn(stderr, plan.model, hardware.TotalRAM)
 	}
-	result, err := (llm.Analyzer{Provider: p}).Analyze(cmd.Context(), diff)
+	provider, err := llm.NewProvider(llm.ProviderConfig{Provider: plan.provider, Model: plan.model, LocalURL: plan.cfg.LLM.LocalURL})
 	if err != nil {
 		return err
 	}
-
-	// Route to different output locations
-	if cliOptions.jsonOutput {
-		return output.JSON(cmd.OutOrStdout(), result)
+	result, err := (llm.Analyzer{Provider: provider}).Analyze(ctx, diff)
+	if err != nil {
+		return err
 	}
-	if rt.out == "discord" {
-		if rt.cfg.Discord.WebhookURL == "" {
-			return fmt.Errorf("discord.webhook_url is required; configure it with: gmd config discord.webhook_url <url>")
-		}
-		return (output.Discord{WebhookURL: rt.cfg.Discord.WebhookURL}).Send(cmd.Context(), result)
+	if jsonOut {
+		return output.JSON(stdout, result)
 	}
-
-	return output.CLI(cmd.OutOrStdout(), result)
+	if plan.output == outputDiscord {
+		return (output.Discord{WebhookURL: plan.cfg.Discord.WebhookURL}).Send(ctx, result)
+	}
+	return output.CLI(stdout, result)
 }
 
-func validateModeConfig(errOut io.Writer, rt runtimeConfig) error {
-	model := strings.TrimSpace(rt.model)
-
-	switch rt.mode {
-	case modeLLM:
-		if rt.provider == providerLocal && (model == "" || strings.EqualFold(model, "none")) {
-			return warnConfig(errOut, "no local LLM model is set. Configure one with `gmd config llm.model <model>` or pass `--model <model>`.")
+func contains(values []string, value string) bool {
+	for _, item := range values {
+		if item == value {
+			return true
 		}
-		if rt.provider == providerGroq && strings.TrimSpace(os.Getenv("GROQ_API_KEY")) == "" {
-			return warnConfig(errOut, "GROQ_API_KEY is not set. Export GROQ_API_KEY or switch to the local provider (`gmd config llm.provider local`).")
-		}
-		if rt.out == outputDiscord && strings.TrimSpace(rt.cfg.Discord.WebhookURL) == "" {
-			return warnConfig(errOut, "discord.webhook_url is not set. Configure one with `gmd config discord.webhook_url <url>`.")
-		}
-		return nil
-
-	case modeBot:
-		var missing []string
-		if strings.TrimSpace(rt.cfg.Discord.WebhookURL) == "" {
-			missing = append(missing, "discord.webhook_url (gmd config discord.webhook_url <url>)")
-		}
-		if strings.TrimSpace(rt.cfg.Discord.ChannelID) == "" {
-			missing = append(missing, "discord.channel_id (gmd config discord.channel_id <id>)")
-		}
-		if len(missing) > 0 {
-			return warnConfig(errOut, "bot mode requires "+strings.Join(missing, " and ")+".")
-		}
-		return nil
-
-	default:
-		return fmt.Errorf("invalid mode %q: expected %s or %s", rt.mode, modeLLM, modeBot)
 	}
+	return false
 }
 
 func warnConfig(w io.Writer, message string) error {
