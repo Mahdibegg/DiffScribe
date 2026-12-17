@@ -46,6 +46,10 @@ func supportedModes() []string {
 	return []string{modeLLM, modeBot}
 }
 
+func supportedOutputs() []string {
+	return []string{outputCLI, outputDiscord}
+}
+
 func validateModeConfig(errOut io.Writer, rt runtimeConfig) error {
 	return validateRuntime(errOut, runtimePlan{cfg: rt.cfg, mode: rt.mode, provider: rt.provider, model: rt.model, output: rt.out})
 }
@@ -109,7 +113,7 @@ func resolveRuntime(cmd *cobra.Command, store *config.Store, flags rootFlags) (r
 	if !contains(supportedModes(), plan.mode) {
 		return runtimePlan{}, fmt.Errorf("invalid mode %s: expected llm or bot", plan.mode)
 	}
-	if plan.output != outputCLI && plan.output != outputDiscord {
+	if !contains(supportedOutputs(), plan.output) {
 		return runtimePlan{}, fmt.Errorf("invalid output %q: expected cli or discord", plan.output)
 	}
 	if !contains(llm.SupportedProviders(), plan.provider) {

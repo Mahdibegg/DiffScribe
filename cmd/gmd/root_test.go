@@ -11,7 +11,23 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mahdi/DiffScribe/internal/config"
 )
+
+func writeTestConfig(t *testing.T, cfg config.Config) {
+	t.Helper()
+
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GMD_CONFIG_PATH", configPath)
+}
 
 func TestDryRunMakesNoHTTPRequests(t *testing.T) {
 	requests := 0
@@ -384,6 +400,59 @@ func TestRejectsInvalidMode(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "invalid mode") || !strings.Contains(err.Error(), "INVALID_MODE") {
 				t.Fatalf("err = %q, want message mentioning invalid mode and %q", err.Error(), "INVALID_MODE")
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("expected empty stdout, got %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestRejectsInvalidOutputLocation(t *testing.T) {
+	tests := []struct {
+		name       string
+		configMode string
+		provider   string
+		output     string
+		args       []string
+	}{
+		{
+			name:       "from config",
+			configMode: "llm",
+			provider:   "local",
+			output:     "INVALID_OUTPUT",
+			args:       []string{},
+		},
+		{
+			name:       "from flag",
+			configMode: "llm",
+			provider:   "local",
+			output:     outputCLI,
+			args:       []string{"--output", "INVALID_OUTPUT"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.Mode.Default = tc.configMode
+			cfg.LLM.Provider = tc.provider
+			cfg.LLM.Model = "test-model"
+			cfg.Output.Default = tc.output
+			writeTestConfig(t, cfg)
+
+			cmd := NewRootCommand()
+			cmd.SetArgs(tc.args)
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for invalid output, got nil")
+			}
+			if !strings.Contains(err.Error(), "invalid output") || !strings.Contains(err.Error(), "INVALID_OUTPUT") {
+				t.Fatalf("err = %q, want message mentioning invalid output and %q", err.Error(), "INVALID_OUTPUT")
 			}
 			if stdout.Len() != 0 {
 				t.Fatalf("expected empty stdout, got %q", stdout.String())
