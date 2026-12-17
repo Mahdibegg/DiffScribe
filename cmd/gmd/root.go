@@ -51,28 +51,53 @@ func supportedOutputs() []string {
 }
 
 func validateModeConfig(errOut io.Writer, rt runtimeConfig) error {
-	return validateRuntime(errOut, runtimePlan{cfg: rt.cfg, mode: rt.mode, provider: rt.provider, model: rt.model, output: rt.out})
+	return validateRuntime(
+		errOut,
+		runtimePlan{
+			cfg:      rt.cfg,
+			mode:     rt.mode,
+			provider: rt.provider,
+			model:    rt.model,
+			output:   rt.out,
+		},
+	)
 }
 
 func NewRootCommand() *cobra.Command {
 	store := config.NewStore()
 	var flags rootFlags
-	root := &cobra.Command{Use: "gmd", Short: "Generate structured Git commit messages", SilenceUsage: true, SilenceErrors: true,
+	root := &cobra.Command{
+		Use:           "gmd",
+		Short:         "Generate structured Git commit messages",
+		SilenceUsage:  true,
+		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Define the plan and validate the full plan: models, modes, providers.
 			plan, err := resolveRuntime(cmd, store, flags)
 			if err != nil {
 				return err
 			}
+
 			if err := validateRuntime(cmd.ErrOrStderr(), plan); err != nil {
 				return err
 			}
-			diff, err := gitdiff.Read(cmd.Context(), gitdiff.Options{Staged: flags.staged, ReadStdin: flags.stdin, Stdin: cmd.InOrStdin()})
+
+			diff, err := gitdiff.Read(
+				cmd.Context(),
+				gitdiff.Options{
+					Staged:    flags.staged,
+					ReadStdin: flags.stdin,
+					Stdin:     cmd.InOrStdin(),
+				},
+			)
 			if err != nil {
 				return err
 			}
+
 			if flags.dryRun {
 				return runDryRun(cmd.OutOrStdout(), cmd.ErrOrStderr(), plan, diff, flags.jsonOutput)
 			}
+
 			if plan.mode == modeBot {
 				return runBotMode(cmd.Context(), plan, diff)
 			}
@@ -92,6 +117,8 @@ func NewRootCommand() *cobra.Command {
 	return root
 }
 
+// Runtime plan building and validation
+
 func resolveRuntime(cmd *cobra.Command, store *config.Store, flags rootFlags) (runtimePlan, error) {
 	cfg, err := store.Load()
 	if err != nil {
@@ -99,20 +126,10 @@ func resolveRuntime(cmd *cobra.Command, store *config.Store, flags rootFlags) (r
 	}
 	plan := runtimePlan{cfg: cfg, mode: cfg.Mode.Default, provider: cfg.LLM.Provider, model: cfg.LLM.Model, output: cfg.Output.Default}
 	resolvePlan(cmd, &plan, flags)
-
-	if !contains(supportedModes(), plan.mode) {
-		return runtimePlan{}, fmt.Errorf("invalid mode %s: expected llm or bot", plan.mode)
-	}
-	if !contains(supportedOutputs(), plan.output) {
-		return runtimePlan{}, fmt.Errorf("invalid output %q: expected cli or discord", plan.output)
-	}
-	if !contains(llm.SupportedProviders(), plan.provider) {
-		return runtimePlan{}, fmt.Errorf("invalid provider %q: expected %s", plan.provider, strings.Join(llm.SupportedProviders(), " or "))
-	}
-	return plan, nil
+	return checkPlanSupported(plan)
 }
 
-func resolvePlan(cmd *cobra.Command, plan *runtimePlan, flags rootFlags) error {
+func resolvePlan(cmd *cobra.Command, plan *runtimePlan, flags rootFlags) {
 	if cmd.Flags().Changed("mode") {
 		plan.mode = flags.mode
 	}
@@ -125,7 +142,19 @@ func resolvePlan(cmd *cobra.Command, plan *runtimePlan, flags rootFlags) error {
 	if cmd.Flags().Changed("output") {
 		plan.output = flags.output
 	}
-	return nil
+}
+
+func checkPlanSupported(plan runtimePlan) (runtimePlan, error) {
+	if !contains(supportedModes(), plan.mode) {
+		return runtimePlan{}, fmt.Errorf("invalid mode %s: expected llm or bot", plan.mode)
+	}
+	if !contains(supportedOutputs(), plan.output) {
+		return runtimePlan{}, fmt.Errorf("invalid output %q: expected cli or discord", plan.output)
+	}
+	if !contains(llm.SupportedProviders(), plan.provider) {
+		return runtimePlan{}, fmt.Errorf("invalid provider %q: expected %s", plan.provider, strings.Join(llm.SupportedProviders(), " or "))
+	}
+	return plan, nil
 }
 
 func validateRuntime(errOut io.Writer, plan runtimePlan) error {
@@ -150,6 +179,8 @@ func validateRuntime(errOut io.Writer, plan runtimePlan) error {
 	}
 	return nil
 }
+
+// Modes
 
 func runDryRun(stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, jsonOut bool) error {
 	if plan.mode == modeLLM && plan.provider == providerLocal {
