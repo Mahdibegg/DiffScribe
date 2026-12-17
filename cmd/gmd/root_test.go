@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/mahdi/DiffScribe/internal/config"
+	"github.com/spf13/cobra"
 )
 
 func writeTestConfig(t *testing.T, cfg config.Config) {
@@ -456,6 +457,170 @@ func TestRejectsInvalidOutputLocation(t *testing.T) {
 			}
 			if stdout.Len() != 0 {
 				t.Fatalf("expected empty stdout, got %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestResolveRuntimeFlagPrecedence(t *testing.T) {
+	tests := []struct {
+		name       string
+		mutateCfg  func(*config.Config)
+		args       []string
+		unflagged  func(*rootFlags)
+		wantMode   string
+		wantProv   string
+		wantModel  string
+		wantOutput string
+		wantErr    string
+	}{
+		{
+			name: "no flags keeps config values",
+			mutateCfg: func(c *config.Config) {
+				c.Mode.Default = "bot"
+				c.LLM.Provider = "groq"
+				c.LLM.Model = "cfg-model"
+				c.Output.Default = "discord"
+			},
+			args:       []string{},
+			wantMode:   "bot",
+			wantProv:   "groq",
+			wantModel:  "cfg-model",
+			wantOutput: "discord",
+		},
+		{
+			name: "all flags override config values",
+			mutateCfg: func(c *config.Config) {
+				c.Mode.Default = "llm"
+				c.LLM.Provider = "local"
+				c.LLM.Model = "cfg-model"
+				c.Output.Default = "cli"
+			},
+			args: []string{
+				"--mode", "bot",
+				"--provider", "groq",
+				"--model", "flag-model",
+				"--output", "discord",
+			},
+			wantMode:   "bot",
+			wantProv:   "groq",
+			wantModel:  "flag-model",
+			wantOutput: "discord",
+		},
+		{
+			name: "partial flags override only changed fields",
+			mutateCfg: func(c *config.Config) {
+				c.Mode.Default = "llm"
+				c.LLM.Provider = "local"
+				c.LLM.Model = "cfg-model"
+				c.Output.Default = "cli"
+			},
+			args:       []string{"--model", "flag-model", "--output", "discord"},
+			wantMode:   "llm",
+			wantProv:   "local",
+			wantModel:  "flag-model",
+			wantOutput: "discord",
+		},
+		{
+			name: "explicit empty model flag overrides config",
+			mutateCfg: func(c *config.Config) {
+				c.Mode.Default = "llm"
+				c.LLM.Provider = "local"
+				c.LLM.Model = "cfg-model"
+				c.Output.Default = "cli"
+			},
+			args:       []string{"--model", ""},
+			wantMode:   "llm",
+			wantProv:   "local",
+			wantModel:  "",
+			wantOutput: "cli",
+		},
+		{
+			name: "unchanged flags ignore pre-populated rootFlags fields",
+			mutateCfg: func(c *config.Config) {
+				c.Mode.Default = "llm"
+				c.LLM.Provider = "local"
+				c.LLM.Model = "cfg-model"
+				c.Output.Default = "cli"
+			},
+			args: []string{"--output", "discord"},
+			unflagged: func(f *rootFlags) {
+				f.mode = "bot"
+				f.model = "stale-model"
+			},
+			wantMode:   "llm",
+			wantProv:   "local",
+			wantModel:  "cfg-model",
+			wantOutput: "discord",
+		},
+		{
+			name: "valid flag overrides invalid config value",
+			mutateCfg: func(c *config.Config) {
+				c.Mode.Default = "INVALID_MODE"
+				c.LLM.Provider = "local"
+				c.LLM.Model = "cfg-model"
+				c.Output.Default = "cli"
+			},
+			args:       []string{"--mode", "bot"},
+			wantMode:   "bot",
+			wantProv:   "local",
+			wantModel:  "cfg-model",
+			wantOutput: "cli",
+		},
+		{
+			name: "invalid flag overrides valid config and fails",
+			mutateCfg: func(c *config.Config) {
+				c.Mode.Default = "llm"
+				c.LLM.Provider = "local"
+				c.LLM.Model = "cfg-model"
+				c.Output.Default = "cli"
+			},
+			args:    []string{"--output", "INVALID_OUTPUT"},
+			wantErr: "invalid output",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Defaults()
+			if tc.mutateCfg != nil {
+				tc.mutateCfg(&cfg)
+			}
+			writeTestConfig(t, cfg)
+
+			var flags rootFlags
+			cmd := &cobra.Command{Use: "gmd"}
+			cmd.Flags().StringVar(&flags.mode, "mode", "", "")
+			cmd.Flags().StringVar(&flags.provider, "provider", "", "")
+			cmd.Flags().StringVar(&flags.model, "model", "", "")
+			cmd.Flags().StringVar(&flags.output, "output", "", "")
+			if err := cmd.Flags().Parse(tc.args); err != nil {
+				t.Fatalf("parse flags: %v", err)
+			}
+			if tc.unflagged != nil {
+				tc.unflagged(&flags)
+			}
+
+			plan, err := resolveRuntime(cmd, config.NewStore(), flags)
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %q, want substring %q", err.Error(), tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveRuntime returned unexpected error: %v", err)
+			}
+
+			if plan.mode != tc.wantMode || plan.provider != tc.wantProv || plan.model != tc.wantModel || plan.output != tc.wantOutput {
+				t.Fatalf(
+					"plan = {mode:%q provider:%q model:%q output:%q}, want {mode:%q provider:%q model:%q output:%q}",
+					plan.mode, plan.provider, plan.model, plan.output,
+					tc.wantMode, tc.wantProv, tc.wantModel, tc.wantOutput,
+				)
 			}
 		})
 	}

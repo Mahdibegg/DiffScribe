@@ -98,6 +98,21 @@ func resolveRuntime(cmd *cobra.Command, store *config.Store, flags rootFlags) (r
 		return runtimePlan{}, err
 	}
 	plan := runtimePlan{cfg: cfg, mode: cfg.Mode.Default, provider: cfg.LLM.Provider, model: cfg.LLM.Model, output: cfg.Output.Default}
+	resolvePlan(cmd, &plan, flags)
+
+	if !contains(supportedModes(), plan.mode) {
+		return runtimePlan{}, fmt.Errorf("invalid mode %s: expected llm or bot", plan.mode)
+	}
+	if !contains(supportedOutputs(), plan.output) {
+		return runtimePlan{}, fmt.Errorf("invalid output %q: expected cli or discord", plan.output)
+	}
+	if !contains(llm.SupportedProviders(), plan.provider) {
+		return runtimePlan{}, fmt.Errorf("invalid provider %q: expected %s", plan.provider, strings.Join(llm.SupportedProviders(), " or "))
+	}
+	return plan, nil
+}
+
+func resolvePlan(cmd *cobra.Command, plan *runtimePlan, flags rootFlags) error {
 	if cmd.Flags().Changed("mode") {
 		plan.mode = flags.mode
 	}
@@ -110,16 +125,7 @@ func resolveRuntime(cmd *cobra.Command, store *config.Store, flags rootFlags) (r
 	if cmd.Flags().Changed("output") {
 		plan.output = flags.output
 	}
-	if !contains(supportedModes(), plan.mode) {
-		return runtimePlan{}, fmt.Errorf("invalid mode %s: expected llm or bot", plan.mode)
-	}
-	if !contains(supportedOutputs(), plan.output) {
-		return runtimePlan{}, fmt.Errorf("invalid output %q: expected cli or discord", plan.output)
-	}
-	if !contains(llm.SupportedProviders(), plan.provider) {
-		return runtimePlan{}, fmt.Errorf("invalid provider %q: expected %s", plan.provider, strings.Join(llm.SupportedProviders(), " or "))
-	}
-	return plan, nil
+	return nil
 }
 
 func validateRuntime(errOut io.Writer, plan runtimePlan) error {
