@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -338,5 +339,55 @@ func TestValidateModeConfig(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "\x1b[31mWARNING:") {
 		t.Fatalf("stderr = %q, want red WARNING", stderr.String())
+	}
+}
+
+func TestRejectsInvalidMode(t *testing.T) {
+	tests := []struct {
+		name       string
+		configMode string
+		args       []string
+	}{
+		{
+			name:       "from config",
+			configMode: "INVALID_MODE",
+			args:       []string{},
+		},
+		{
+			name:       "from flag",
+			configMode: "llm",
+			args:       []string{"--mode", "INVALID_MODE"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := fmt.Sprintf(
+				`{"mode":{"default":%q},"output":{"default":"cli"},"llm":{"provider":"local","model":"test-model","local_url":""},"discord":{"webhook_url":""}}`,
+				tc.configMode,
+			)
+			configPath := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(configPath, []byte(cfg), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GMD_CONFIG_PATH", configPath)
+
+			cmd := NewRootCommand()
+			cmd.SetArgs(tc.args)
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for invalid mode, got nil")
+			}
+			if !strings.Contains(err.Error(), "invalid mode") || !strings.Contains(err.Error(), "INVALID_MODE") {
+				t.Fatalf("err = %q, want message mentioning invalid mode and %q", err.Error(), "INVALID_MODE")
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("expected empty stdout, got %q", stdout.String())
+			}
+		})
 	}
 }
