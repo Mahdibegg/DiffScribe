@@ -45,21 +45,38 @@ func TestDryRunOutputIsFormattedText(t *testing.T) {
 }
 
 func TestDiscordEmbedPayload(t *testing.T) {
+	commit := "feat(core): " + strings.Repeat("very long subject ", 20) + "\n\n- Add path\n- Fix bug"
 	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		var body struct {
-			Embeds []struct{ Title, Description string } `json:"embeds"`
+			Embeds []struct {
+				Title, Description string
+				Fields             []struct{ Name, Value string }
+			} `json:"embeds"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			return nil, err
 		}
-		if len(body.Embeds) != 1 || body.Embeds[0].Title != "Fix: issue" || body.Embeds[0].Description != "Fixes it" {
+		if len(body.Embeds) != 1 || len([]rune(body.Embeds[0].Title)) > 256 || !strings.HasPrefix(body.Embeds[0].Title, "feat(core):") || body.Embeds[0].Description != "Fixes it" {
 			t.Errorf("payload = %#v", body)
+		}
+		if len(body.Embeds[0].Fields) != 2 || body.Embeds[0].Fields[0].Name != "Commit" || !strings.Contains(body.Embeds[0].Fields[0].Value, "- Add path") || body.Embeds[0].Fields[1].Name != "Changes" {
+			t.Errorf("fields = %#v", body.Embeds[0].Fields)
 		}
 		return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
 	})}
-	err := (Discord{WebhookURL: "http://mock", Client: client}).Send(context.Background(), llm.Result{Commit: "Fix: issue", Summary: "Fixes it"})
+	err := (Discord{WebhookURL: "http://mock", Client: client}).Send(context.Background(), llm.Result{Commit: commit, Summary: "Fixes it"})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDiscordErrorIncludesResponseSnippet(t *testing.T) {
+	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader("invalid embed title")), Header: make(http.Header)}, nil
+	})}
+	err := (Discord{WebhookURL: "http://mock", Client: client}).Send(context.Background(), llm.Result{Commit: "Fix: issue", Summary: "Fixes it"})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 400: invalid embed title") {
+		t.Fatalf("error = %v", err)
 	}
 }
 

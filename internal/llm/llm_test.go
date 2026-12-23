@@ -17,7 +17,7 @@ func TestParseAndFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Commit != "Feat(core): add thing\n- Add path\n- Fix bug" {
+	if r.Commit != "feat(core): Add thing\n\n- Add path\n- Fix bug" {
 		t.Fatalf("commit = %q", r.Commit)
 	}
 	if _, err := ParseResponse(""); err != ErrEmptyResponse {
@@ -25,6 +25,24 @@ func TestParseAndFormat(t *testing.T) {
 	}
 	if _, err := ParseResponse(`{"commit":"x"}`); err == nil {
 		t.Fatal("expected required summary error")
+	}
+}
+
+func TestFormatCommitUppercasePrefixAndBulletLimit(t *testing.T) {
+	got := FormatCommit("FEAT(API): add endpoint.\n- first.\n- second!\n- third?\n- fourth\n- fifth\n- sixth\nTrailing prose")
+	want := "feat(api): Add endpoint\n\n- First\n- Second\n- Third\n- Fourth\n- Fifth"
+	if got != want {
+		t.Fatalf("FormatCommit() = %q, want %q", got, want)
+	}
+}
+
+func TestParseResponsePreservesBracesInsideJSONString(t *testing.T) {
+	got, err := ParseResponse(`{"commit":"fix: handle empty struct","summary":"Fix empty struct {} handling"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Summary != "Fix empty struct {} handling" {
+		t.Fatalf("summary = %q", got.Summary)
 	}
 }
 
@@ -36,7 +54,7 @@ func TestAnalyzerOverridesStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Added != 2 || r.Removed != 3 || len(r.Files) != 1 || r.Commit != "Fix: repair bug" {
+	if r.Added != 2 || r.Removed != 3 || len(r.Files) != 1 || r.Commit != "fix: Repair bug" {
 		t.Fatalf("result: %#v", r)
 	}
 }
@@ -49,7 +67,7 @@ func TestAnalyzerNormalizesNestedCommitObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Commit != "Feat(parser): support nested output\n- Decode object fields\n- Keep summary" {
+	if r.Commit != "feat(parser): Support nested output\n\n- Decode object fields\n- Keep summary" {
 		t.Fatalf("commit = %q", r.Commit)
 	}
 }
@@ -125,7 +143,7 @@ func TestLocalParsesPrefixedJSONResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Commit != "Fix(core): repair parsing" || result.Summary != "Handles prefixed JSON" {
+	if result.Commit != "fix(core): Repair parsing" || result.Summary != "Handles prefixed JSON" {
 		t.Fatalf("result = %#v", result)
 	}
 }

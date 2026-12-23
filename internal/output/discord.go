@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mahdi/DiffScribe/internal/llm"
@@ -20,7 +22,14 @@ func (d Discord) Send(ctx context.Context, r llm.Result) error {
 	if d.WebhookURL == "" {
 		return fmt.Errorf("discord.webhook_url is required; configure it with: gmd config discord.webhook_url <url>")
 	}
-	payload := map[string]any{"embeds": []any{map[string]any{"title": r.Commit, "description": r.Summary, "fields": []any{map[string]any{"name": "Changes", "value": fmt.Sprintf("+%d/-%d across %d files", r.Added, r.Removed, len(r.Files)), "inline": true}}}}}
+	commitLines := strings.SplitN(r.Commit, "\n", 2)
+	title := truncateRunes(strings.TrimSpace(commitLines[0]), 256)
+	commit := truncateRunes(r.Commit, 1000)
+	fields := []any{
+		map[string]any{"name": "Commit", "value": "```\n" + commit + "\n```", "inline": false},
+		map[string]any{"name": "Changes", "value": fmt.Sprintf("+%d/-%d across %d files", r.Added, r.Removed, len(r.Files)), "inline": true},
+	}
+	payload := map[string]any{"embeds": []any{map[string]any{"title": title, "description": truncateRunes(r.Summary, 4000), "fields": fields}}}
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -40,7 +49,23 @@ func (d Discord) Send(ctx context.Context, r llm.Result) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1200))
+		snippet := truncateRunes(strings.TrimSpace(string(body)), 300)
+		if snippet != "" {
+			return fmt.Errorf("Discord webhook returned HTTP %d: %s", resp.StatusCode, snippet)
+		}
 		return fmt.Errorf("Discord webhook returned HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func truncateRunes(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	if limit <= 3 {
+		return string(runes[:limit])
+	}
+	return string(runes[:limit-3]) + "..."
 }

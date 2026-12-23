@@ -68,7 +68,10 @@ func main() {
 }
 
 func (b *bot) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
-	if m.Author == nil || m.Author.Bot || m.ChannelID != b.channel || m.WebhookID == "" {
+	if m.Author == nil || m.ChannelID != b.channel || m.WebhookID == "" {
+		return
+	}
+	if s.State != nil && s.State.User != nil && m.Author.ID == s.State.User.ID {
 		return
 	}
 	content := strings.TrimSpace(m.Content)

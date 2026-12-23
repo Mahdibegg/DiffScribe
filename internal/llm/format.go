@@ -151,11 +151,19 @@ func FormatCommit(commit string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	first := capitalize(strings.TrimSpace(lines[0]))
+	firstLine := strings.TrimSpace(lines[0])
+	first := firstLine
+	if colon := strings.IndexRune(firstLine, ':'); colon >= 0 {
+		prefix := strings.ToLower(strings.TrimSpace(firstLine[:colon]))
+		subject := strings.TrimSpace(firstLine[colon+1:])
+		first = prefix + ": " + cleanSubject(subject)
+	} else {
+		first = cleanSubject(first)
+	}
 	if first == "" {
 		return ""
 	}
-	out := []string{first}
+	bullets := make([]string, 0, 5)
 	for _, line := range lines[1:] {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -165,16 +173,23 @@ func FormatCommit(commit string) string {
 			break
 		}
 		line = strings.TrimSpace(strings.TrimLeft(line, "-* "))
-		line = capitalize(line)
-		line = strings.TrimRight(line, ".!? ")
+		line = cleanSubject(line)
 		if line != "" {
-			out = append(out, "- "+line)
+			bullets = append(bullets, "- "+line)
 		}
-		if len(out) == 6 {
+		if len(bullets) == 5 {
 			break
 		}
 	}
-	return strings.Join(out, "\n")
+	if len(bullets) == 0 {
+		return first
+	}
+	return first + "\n\n" + strings.Join(bullets, "\n")
+}
+
+func cleanSubject(s string) string {
+	s = strings.TrimSpace(strings.TrimRight(s, ".!? "))
+	return capitalize(s)
 }
 
 func capitalize(s string) string {
@@ -182,8 +197,6 @@ func capitalize(s string) string {
 		return s
 	}
 	r := []rune(s)
-	if r[0] >= 'a' && r[0] <= 'z' {
-		r[0] -= 'a' - 'A'
-	}
+	r[0] = []rune(strings.ToUpper(string(r[0])))[0]
 	return string(r)
 }
