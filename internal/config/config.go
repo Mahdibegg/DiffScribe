@@ -22,6 +22,7 @@ type Config struct {
 		Provider string `json:"provider"`
 		Model    string `json:"model"`
 		LocalURL string `json:"local_url"`
+		APIURL   string `json:"api_url"`
 	} `json:"llm"`
 	Discord struct {
 		WebhookURL string `json:"webhook_url"`
@@ -43,7 +44,7 @@ func Defaults() Config {
 }
 
 func Keys() []string {
-	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "discord.webhook_url", "discord.channel_id", "user.discord_name"}
+	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "llm.api_url", "discord.webhook_url", "discord.channel_id", "user.discord_name"}
 }
 
 type Store struct{ Path string }
@@ -204,6 +205,8 @@ func get(c Config, k string) string {
 		return c.LLM.Model
 	case "llm.local_url":
 		return c.LLM.LocalURL
+	case "llm.api_url":
+		return c.LLM.APIURL
 	case "discord.webhook_url":
 		return c.Discord.WebhookURL
 	case "discord.channel_id":
@@ -226,6 +229,8 @@ func assign(c *Config, k, v string) error {
 		c.LLM.Model = v
 	case "llm.local_url":
 		c.LLM.LocalURL = v
+	case "llm.api_url":
+		c.LLM.APIURL = v
 	case "discord.webhook_url":
 		c.Discord.WebhookURL = v
 	case "discord.channel_id":

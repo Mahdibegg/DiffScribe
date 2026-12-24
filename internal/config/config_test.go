@@ -28,6 +28,12 @@ func TestStoreGetSetUnsetAndJSON(t *testing.T) {
 	if err := s.Set("user.discord_name", "testuser"); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.Set("llm.api_url", "http://127.0.0.1:9000/v1/chat/completions"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get("llm.api_url"); err != nil || got != "http://127.0.0.1:9000/v1/chat/completions" {
+		t.Fatalf("api_url = %q, %v", got, err)
+	}
 	if got, err := s.Get("user.discord_name"); err != nil || got != "testuser" {
 		t.Fatalf("Get = %q, %v", got, err)
 	}

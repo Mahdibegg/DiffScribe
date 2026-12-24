@@ -180,15 +180,15 @@ func TestZeroConfigDryRunUsesLocalDefaultsAndWarnsOnStderr(t *testing.T) {
 	}
 }
 
-func TestDryRunDoesNotRequireWebhookOrGroqKey(t *testing.T) {
+func TestDryRunDoesNotRequireWebhookOrProviderKey(t *testing.T) {
 	t.Setenv("GMD_CONFIG_PATH", filepath.Join(t.TempDir(), "missing", "config.json"))
-	t.Setenv("GROQ_API_KEY", "test-key")
+	t.Setenv("OPENAI_API_KEY", "test-key")
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(configPath, []byte(`{"llm":{"provider":"local","model":"test-model"},"discord":{"webhook_url":"https://example.invalid/hook","channel_id":"123"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GMD_CONFIG_PATH", configPath)
-	for _, args := range [][]string{{"--dry-run", "--output", "discord"}, {"--dry-run", "--provider", "groq"}, {"--dry-run", "--mode", "bot"}} {
+	for _, args := range [][]string{{"--dry-run", "--output", "discord"}, {"--dry-run", "--provider", "openai"}, {"--dry-run", "--mode", "bot"}} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			cmd := NewRootCommand()
 			cmd.SetArgs(append(args, "--json", "--stdin"))
@@ -278,12 +278,12 @@ func TestPreflightRejectsMissingLocalModelForLiveDryRunAndJSON(t *testing.T) {
 	}
 }
 
-func TestPreflightRejectsGroqWithoutAPIKeyForLiveAndDryRun(t *testing.T) {
+func TestPreflightRejectsOpenAIWithoutAPIKeyForLiveAndDryRun(t *testing.T) {
 	for _, args := range [][]string{{"--stdin"}, {"--dry-run", "--json", "--stdin"}} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
-			t.Setenv("GROQ_API_KEY", "  ")
+			t.Setenv("OPENAI_API_KEY", "  ")
 			configPath := filepath.Join(t.TempDir(), "config.json")
-			if err := os.WriteFile(configPath, []byte(`{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"groq","model":"llama"}}`), 0600); err != nil {
+			if err := os.WriteFile(configPath, []byte(`{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"openai","model":"llama"}}`), 0600); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("GMD_CONFIG_PATH", configPath)
@@ -299,8 +299,68 @@ func TestPreflightRejectsGroqWithoutAPIKeyForLiveAndDryRun(t *testing.T) {
 			if stdout.Len() != 0 {
 				t.Fatalf("pre-flight failure wrote stdout: %q", stdout.String())
 			}
-			if !strings.Contains(stderr.String(), "\x1b[31mWARNING: GROQ_API_KEY is not set") {
+			if !strings.Contains(stderr.String(), "\x1b[31mWARNING: OPENAI_API_KEY is not set") {
 				t.Fatalf("stderr = %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestStagedAndStdinConflictFailsBeforeReadingInput(t *testing.T) {
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--staged", "--stdin"})
+	cmd.SetIn(strings.NewReader("not a diff"))
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("execute error = %v", err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestMissingLocalModelKeepsStdoutEmpty(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			http.Error(w, "model not found", http.StatusNotFound)
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"llama3:latest"},{"id":"qwen2.5"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	for _, jsonOutput := range []bool{false, true} {
+		t.Run(fmt.Sprintf("json=%t", jsonOutput), func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.LLM.Model = "missing-model"
+			cfg.LLM.LocalURL = server.URL
+			writeTestConfig(t, cfg)
+			args := []string{"--stdin"}
+			if jsonOutput {
+				args = append(args, "--json")
+			}
+			cmd := NewRootCommand()
+			cmd.SetArgs(args)
+			cmd.SetIn(strings.NewReader("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"))
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatal("expected model-not-found error")
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q", stdout.String())
+			}
+			for _, want := range []string{"llama3:latest", "qwen2.5", "ollama pull missing-model"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q missing %q", err.Error(), want)
+				}
 			}
 		})
 	}
@@ -478,13 +538,13 @@ func TestResolveRuntimeFlagPrecedence(t *testing.T) {
 			name: "no flags keeps config values",
 			mutateCfg: func(c *config.Config) {
 				c.Mode.Default = "bot"
-				c.LLM.Provider = "groq"
+				c.LLM.Provider = "openai"
 				c.LLM.Model = "cfg-model"
 				c.Output.Default = "discord"
 			},
 			args:       []string{},
 			wantMode:   "bot",
-			wantProv:   "groq",
+			wantProv:   "openai",
 			wantModel:  "cfg-model",
 			wantOutput: "discord",
 		},
@@ -498,12 +558,12 @@ func TestResolveRuntimeFlagPrecedence(t *testing.T) {
 			},
 			args: []string{
 				"--mode", "bot",
-				"--provider", "groq",
+				"--provider", "openai",
 				"--model", "flag-model",
 				"--output", "discord",
 			},
 			wantMode:   "bot",
-			wantProv:   "groq",
+			wantProv:   "openai",
 			wantModel:  "flag-model",
 			wantOutput: "discord",
 		},

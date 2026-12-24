@@ -72,6 +72,9 @@ func NewRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if flags.staged && flags.stdin {
+				return fmt.Errorf("--staged and --stdin are mutually exclusive")
+			}
 			// Define the plan and validate the full plan: models, modes, providers.
 			plan, err := resolveRuntime(cmd, store, flags)
 			if err != nil {
@@ -159,7 +162,7 @@ func checkPlanSupported(plan runtimePlan) (runtimePlan, error) {
 
 func validateRuntime(errOut io.Writer, plan runtimePlan) error {
 	if plan.mode == modeLLM {
-		if msg := llm.ValidateProvider(llm.ProviderConfig{Provider: plan.provider, Model: plan.model, LocalURL: plan.cfg.LLM.LocalURL}); msg != "" {
+		if msg := llm.ValidateProvider(providerConfig(plan)); msg != "" {
 			return warnConfig(errOut, msg)
 		}
 		if plan.output == outputDiscord && strings.TrimSpace(plan.cfg.Discord.WebhookURL) == "" {
@@ -178,6 +181,10 @@ func validateRuntime(errOut io.Writer, plan runtimePlan) error {
 		return warnConfig(errOut, "bot mode requires "+strings.Join(missing, " and ")+".")
 	}
 	return nil
+}
+
+func providerConfig(plan runtimePlan) llm.ProviderConfig {
+	return llm.ProviderConfig{Provider: plan.provider, Model: plan.model, LocalURL: plan.cfg.LLM.LocalURL, APIURL: plan.cfg.LLM.APIURL}
 }
 
 // Modes
@@ -212,7 +219,7 @@ func runLLMMode(ctx context.Context, stdout, stderr io.Writer, plan runtimePlan,
 	if plan.provider == providerLocal {
 		hardware.Warn(stderr, plan.model, hardware.TotalRAM)
 	}
-	provider, err := llm.NewProvider(llm.ProviderConfig{Provider: plan.provider, Model: plan.model, LocalURL: plan.cfg.LLM.LocalURL})
+	provider, err := llm.NewProvider(providerConfig(plan))
 	if err != nil {
 		return err
 	}

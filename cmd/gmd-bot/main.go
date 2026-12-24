@@ -46,7 +46,7 @@ func main() {
 	if token == "" {
 		log.Fatal("DISCORD_TOKEN is required")
 	}
-	provider, err := llm.NewProvider(llm.ProviderConfig{Provider: cfg.LLM.Provider, Model: cfg.LLM.Model, LocalURL: cfg.LLM.LocalURL})
+	provider, err := llm.NewProvider(llm.ProviderConfig{Provider: cfg.LLM.Provider, Model: cfg.LLM.Model, LocalURL: cfg.LLM.LocalURL, APIURL: cfg.LLM.APIURL})
 	if err != nil {
 		log.Fatal(err)
 	}
