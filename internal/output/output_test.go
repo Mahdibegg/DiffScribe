@@ -98,13 +98,18 @@ func TestBotRelayChunksAndRetries429(t *testing.T) {
 		bodies = append(bodies, body.Content)
 		return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
 	})}
-	relay := BotRelay{WebhookURL: "http://mock", Client: client, Sleep: func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }}
+	relay := BotRelay{WebhookURL: "http://mock", Sender: "alice", SessionID: func() string { return "deadbeef" }, Client: client, Sleep: func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }}
 	diff := strings.Repeat("x", 4001)
 	if err := relay.Send(context.Background(), diff); err != nil {
 		t.Fatal(err)
 	}
-	if attempts != 5 || len(bodies) != 4 || len(bodies[0]) != 1980 || len(bodies[1]) != 1980 || len(bodies[2]) != 41 || bodies[3] != EndOfDiffMarker {
+	if attempts != 5 || len(bodies) != 4 || len(bodies[0]) > 1980 || len(bodies[1]) > 1980 || len(bodies[2]) > 1980 || bodies[3] != EndOfDiffMarker+"deadbeef>>>" {
 		t.Fatalf("attempts=%d bodies=%q", attempts, bodies)
+	}
+	for _, body := range bodies[:3] {
+		if !strings.HasPrefix(body, "<<<GMD_CHUNK:deadbeef:alice>>>\n") {
+			t.Fatalf("chunk missing session header: %q", body)
+		}
 	}
 	if len(delays) != 4 || delays[0] != time.Millisecond || delays[1] != time.Second || delays[2] != time.Second || delays[3] != time.Second {
 		t.Fatalf("delays = %v", delays)

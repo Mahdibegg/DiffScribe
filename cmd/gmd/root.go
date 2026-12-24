@@ -212,7 +212,7 @@ func runDryRun(stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, js
 }
 
 func runBotMode(ctx context.Context, plan runtimePlan, diff gitdiff.Diff) error {
-	return (output.BotRelay{WebhookURL: plan.cfg.Discord.WebhookURL}).Send(ctx, diff.RawBody)
+	return (output.BotRelay{WebhookURL: plan.cfg.Discord.WebhookURL, Sender: plan.cfg.User.DiscordName}).Send(ctx, diff.RawBody)
 }
 
 func runLLMMode(ctx context.Context, stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, jsonOut bool) error {

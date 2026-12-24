@@ -3,6 +3,7 @@ package output
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +14,7 @@ import (
 	"unicode/utf8"
 )
 
-const EndOfDiffMarker = "<<<GMD_END_OF_DIFF_7f3a>>>"
+const EndOfDiffMarker = "<<<GMD_END_OF_DIFF:"
 
 const (
 	botChunkLimit = 1980
@@ -22,6 +23,8 @@ const (
 
 type BotRelay struct {
 	WebhookURL string
+	Sender     string
+	SessionID  func() string
 	Client     *http.Client
 	Sleep      func(context.Context, time.Duration) error
 }
@@ -30,8 +33,28 @@ func (b BotRelay) Send(ctx context.Context, diff string) error {
 	if b.WebhookURL == "" {
 		return fmt.Errorf("discord.webhook_url is required")
 	}
-	chunks := chunk(diff, botChunkLimit)
-	chunks = append(chunks, EndOfDiffMarker)
+	sender := strings.TrimSpace(b.Sender)
+	if sender == "" {
+		sender = "anonymous"
+	}
+	sender = strings.NewReplacer("\r", " ", "\n", " ").Replace(sender)
+	sessionID := ""
+	if b.SessionID != nil {
+		sessionID = b.SessionID()
+	}
+	if sessionID == "" {
+		var nonce [4]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return fmt.Errorf("create bot relay session ID: %w", err)
+		}
+		sessionID = fmt.Sprintf("%x", nonce)
+	}
+	header := fmt.Sprintf("<<<GMD_CHUNK:%s:%s>>>\n", sessionID, sender)
+	chunks := chunk(diff, botChunkLimit-utf8.RuneCountInString(header))
+	for i := range chunks {
+		chunks[i] = header + chunks[i]
+	}
+	chunks = append(chunks, EndOfDiffMarker+sessionID+">>>")
 	client := b.Client
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
