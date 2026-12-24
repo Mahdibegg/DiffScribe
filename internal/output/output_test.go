@@ -44,6 +44,23 @@ func TestDryRunOutputIsFormattedText(t *testing.T) {
 	}
 }
 
+func TestCommitAndSummaryOnlyOutput(t *testing.T) {
+	r := llm.Result{Commit: "feat(core): Add path\n\n- Add file", Summary: "Adds a file"}
+	var commit, summary strings.Builder
+	if err := CommitOnly(&commit, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := commit.String(), r.Commit+"\n"; got != want {
+		t.Fatalf("commit output = %q, want %q", got, want)
+	}
+	if err := SummaryOnly(&summary, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := summary.String(), r.Summary+"\n"; got != want {
+		t.Fatalf("summary output = %q, want %q", got, want)
+	}
+}
+
 func TestDiscordEmbedPayload(t *testing.T) {
 	commit := "feat(core): " + strings.Repeat("very long subject ", 20) + "\n\n- Add path\n- Fix bug"
 	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {

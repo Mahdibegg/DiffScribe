@@ -101,12 +101,13 @@ func Parse(raw string) (Diff, error) {
 		case strings.HasPrefix(line, "+++ "):
 			name := strings.TrimPrefix(line, "+++ ")
 			if name != "/dev/null" {
+				if decoded, ok := unquotePath(name); ok {
+					name = decoded
+				}
 				if strings.HasPrefix(name, "b/") {
 					name = name[2:]
 				}
-				if decoded, ok := unquotePath(name); ok {
-					addFile(&result.Files, seen, decoded)
-				}
+				addFile(&result.Files, seen, name)
 			}
 		}
 		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++ ") {

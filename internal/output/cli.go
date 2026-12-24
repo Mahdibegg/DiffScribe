@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/mahdi/DiffScribe/internal/llm"
 )
@@ -34,22 +35,31 @@ func JSON(w io.Writer, r llm.Result) error {
 }
 
 func CLI(w io.Writer, r llm.Result) error {
-	if _, err := fmt.Fprintf(w,
-		"Changes: +%d/-%d across %d files\n",
-		r.Added,
-		r.Removed,
-		len(r.Files),
-	); err != nil {
-		return err
-	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Changes: +%d/-%d across %d files\n", r.Added, r.Removed, len(r.Files))
 
 	if len(r.Files) > 0 {
-		if _, err := fmt.Fprintf(w, "Files: %s\n", join(r.Files)); err != nil {
-			return err
-		}
+		fmt.Fprintf(&b, "Files: %s\n", join(r.Files))
 	}
 
-	_, err := fmt.Fprintf(w, "\n%s\n\n%s\n", r.Commit, r.Summary)
+	fmt.Fprintf(&b, "\n%s\n\n%s\n", r.Commit, r.Summary)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// CommitOnly writes only the commit message and a trailing newline.
+func CommitOnly(w io.Writer, r llm.Result) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n", r.Commit)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// SummaryOnly writes only the summary and a trailing newline.
+func SummaryOnly(w io.Writer, r llm.Result) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n", r.Summary)
+	_, err := io.WriteString(w, b.String())
 	return err
 }
 
@@ -67,26 +77,18 @@ type DryRunPlan struct {
 }
 
 func DryRun(w io.Writer, p DryRunPlan) error {
-	if _, err := fmt.Fprintln(w, "[DRY RUN] Planned execution"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "Mode: %s\nProvider: %s\nModel: %s\nTarget output: %s\n", p.Mode, p.Provider, p.Model, p.Output); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "Changes: +%d/-%d across %d files\n", p.Added, p.Removed, p.FilesChanged); err != nil {
-		return err
-	}
+	var b strings.Builder
+	fmt.Fprintln(&b, "[DRY RUN] Planned execution")
+	fmt.Fprintf(&b, "Mode: %s\nProvider: %s\nModel: %s\nTarget output: %s\n", p.Mode, p.Provider, p.Model, p.Output)
+	fmt.Fprintf(&b, "Changes: +%d/-%d across %d files\n", p.Added, p.Removed, p.FilesChanged)
 	if p.FilesChanged > 0 {
-		if _, err := fmt.Fprintln(w, "Changed files:"); err != nil {
-			return err
-		}
+		fmt.Fprintln(&b, "Changed files:")
 		for _, file := range p.Files {
-			if _, err := fmt.Fprintf(w, "  - %s\n", file); err != nil {
-				return err
-			}
+			fmt.Fprintf(&b, "  - %s\n", file)
 		}
 	}
-	return nil
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 func join(s []string) string {
 	out := ""

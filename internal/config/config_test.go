@@ -20,6 +20,53 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestKeysForConfig(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*Config)
+		want []string
+	}{
+		{"llm local cli", func(*Config) {}, []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url"}},
+		{"llm custom discord", func(c *Config) { c.LLM.Provider = "custom"; c.Output.Default = "discord" }, []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.api_url", "discord.webhook_url", "user.discord_name"}},
+		{"bot", func(c *Config) { c.Mode.Default = "bot" }, []string{"mode.default", "discord.webhook_url", "discord.channel_id", "user.discord_name"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Defaults()
+			tt.edit(&c)
+			got := KeysForConfig(c)
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("KeysForConfig() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCorruptConfigIsNotOverwritten(t *testing.T) {
+	s := testStore(t)
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const content = "{broken"
+	if err := os.WriteFile(s.Path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Load()
+	if err == nil || !strings.Contains(err.Error(), "read config") {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if err := s.Set("user.discord_name", "changed"); err == nil {
+		t.Fatal("Set() unexpectedly succeeded")
+	}
+	after, readErr := os.ReadFile(s.Path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(after) != content {
+		t.Fatalf("config was overwritten: %q", after)
+	}
+}
+
 func TestStoreGetSetUnsetAndJSON(t *testing.T) {
 	s := testStore(t)
 	if got, err := s.Get("mode.default"); err != nil || got != "llm" {

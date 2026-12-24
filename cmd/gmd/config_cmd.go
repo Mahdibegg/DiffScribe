@@ -8,20 +8,20 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type configFlags struct{ list, unset bool }
+type configFlags struct{ list, unset, all, showSecrets bool }
 
 type configAction struct {
-	list     bool
-	key      string
-	value    string
-	unset    bool
-	hasValue bool
+	list, all, showSecrets bool
+	key                    string
+	value                  string
+	unset                  bool
+	hasValue               bool
 }
 
 func newConfigCommand() *cobra.Command {
 	var flags configFlags
 	cmd := &cobra.Command{
-		Use: "config <key> [value]", Short: "Get or edit configuration", Args: cobra.MaximumNArgs(2),
+		Use: "config KEY [VALUE]", Short: "Get or edit configuration", Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			action, err := resolveConfigAction(args, flags)
 			if err != nil {
@@ -32,6 +32,8 @@ func newConfigCommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&flags.list, "list", false, "List configuration values")
 	cmd.Flags().BoolVar(&flags.unset, "unset", false, "Remove a configuration value")
+	cmd.Flags().BoolVar(&flags.all, "all", false, "List all configuration values (requires --list)")
+	cmd.Flags().BoolVar(&flags.showSecrets, "show-secrets", false, "Show secret values when listing configuration")
 	return cmd
 }
 
@@ -40,7 +42,10 @@ func resolveConfigAction(args []string, flags configFlags) (configAction, error)
 		if len(args) != 0 || flags.unset {
 			return configAction{}, fmt.Errorf("--list cannot be combined with keys or --unset")
 		}
-		return configAction{list: true}, nil
+		return configAction{list: true, all: flags.all, showSecrets: flags.showSecrets}, nil
+	}
+	if flags.all || flags.showSecrets {
+		return configAction{}, fmt.Errorf("--all and --show-secrets require --list")
 	}
 	if len(args) == 0 {
 		return configAction{}, fmt.Errorf("provide a configuration key")
@@ -59,12 +64,23 @@ func resolveConfigAction(args []string, flags configFlags) (configAction, error)
 
 func runConfigAction(out io.Writer, store *config.Store, action configAction) error {
 	if action.list {
-		values, err := store.List()
+		cfg, err := store.Load()
 		if err != nil {
 			return err
 		}
-		for _, key := range config.Keys() {
-			if _, err := fmt.Fprintf(out, "%s=%s\n", key, values[key]); err != nil {
+		keys := config.KeysForConfig(cfg)
+		if action.all {
+			keys = config.Keys()
+		}
+		for _, key := range keys {
+			value, err := store.Get(key)
+			if err != nil {
+				return err
+			}
+			if key == "discord.webhook_url" && !action.showSecrets && value != "" {
+				value = maskWebhook(value)
+			}
+			if _, err := fmt.Fprintf(out, "%s=%s\n", key, value); err != nil {
 				return err
 			}
 		}
@@ -82,4 +98,12 @@ func runConfigAction(out io.Writer, store *config.Store, action configAction) er
 	}
 	_, err = fmt.Fprintln(out, value)
 	return err
+}
+
+func maskWebhook(value string) string {
+	const prefixLength = 12
+	if len(value) <= prefixLength {
+		return "***"
+	}
+	return value[:prefixLength] + "/***"
 }

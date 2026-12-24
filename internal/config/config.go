@@ -47,6 +47,28 @@ func Keys() []string {
 	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "llm.api_url", "discord.webhook_url", "discord.channel_id", "user.discord_name"}
 }
 
+// KeysForConfig returns configuration keys relevant to the selected mode and
+// provider, in the same stable order used by Keys.
+func KeysForConfig(c Config) []string {
+	keys := []string{"mode.default"}
+	switch c.Mode.Default {
+	case "llm":
+		keys = append(keys, "output.default", "llm.provider", "llm.model")
+		switch c.LLM.Provider {
+		case "local":
+			keys = append(keys, "llm.local_url")
+		case "custom":
+			keys = append(keys, "llm.api_url")
+		}
+		if c.Output.Default == "discord" {
+			keys = append(keys, "discord.webhook_url", "user.discord_name")
+		}
+	case "bot":
+		keys = append(keys, "discord.webhook_url", "discord.channel_id", "user.discord_name")
+	}
+	return keys
+}
+
 type Store struct{ Path string }
 
 func NewStore() *Store { return &Store{Path: ConfigPath()} }

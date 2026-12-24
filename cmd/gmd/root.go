@@ -27,8 +27,9 @@ const (
 )
 
 type rootFlags struct {
-	staged, stdin, jsonOutput, dryRun bool
-	mode, provider, model, output     string
+	staged, stdin, jsonOutput, dryRun  bool
+	commitOnly, summaryOnly            bool
+	mode, provider, model, output, ref string
 }
 
 type runtimePlan struct {
@@ -75,10 +76,21 @@ func NewRootCommand() *cobra.Command {
 			if flags.staged && flags.stdin {
 				return fmt.Errorf("--staged and --stdin are mutually exclusive")
 			}
+			if flags.ref != "" && (flags.stdin || flags.staged) {
+				return fmt.Errorf("--ref cannot be combined with --stdin or --staged")
+			}
+			if flags.commitOnly && flags.summaryOnly {
+				return fmt.Errorf("--commit-only and --summary-only are mutually exclusive")
+			}
 			// Define the plan and validate the full plan: models, modes, providers.
 			plan, err := resolveRuntime(cmd, store, flags)
 			if err != nil {
 				return err
+			}
+			if flags.commitOnly || flags.summaryOnly {
+				if flags.jsonOutput || flags.dryRun || plan.mode == modeBot || plan.output == outputDiscord {
+					return fmt.Errorf("--commit-only and --summary-only require llm mode, cli output, and cannot be combined with --json or --dry-run")
+				}
 			}
 
 			if err := validateRuntime(cmd.ErrOrStderr(), plan); err != nil {
@@ -89,6 +101,7 @@ func NewRootCommand() *cobra.Command {
 				cmd.Context(),
 				gitdiff.Options{
 					Staged:    flags.staged,
+					Ref:       flags.ref,
 					ReadStdin: flags.stdin,
 					Stdin:     cmd.InOrStdin(),
 				},
@@ -104,17 +117,20 @@ func NewRootCommand() *cobra.Command {
 			if plan.mode == modeBot {
 				return runBotMode(cmd.Context(), plan, diff)
 			}
-			return runLLMMode(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), plan, diff, flags.jsonOutput)
+			return runLLMMode(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), plan, diff, flags.jsonOutput, flags.commitOnly, flags.summaryOnly)
 		},
 	}
 	root.Flags().BoolVar(&flags.staged, "staged", false, "Analyze staged changes")
 	root.Flags().BoolVar(&flags.stdin, "stdin", false, "Read a unified diff from stdin")
+	root.Flags().StringVar(&flags.ref, "ref", "", "Analyze changes from a Git ref or ref range")
 	root.Flags().StringVar(&flags.mode, "mode", "", "Execution mode: llm or bot")
 	root.Flags().StringVar(&flags.provider, "provider", "", "LLM provider")
 	root.Flags().StringVar(&flags.model, "model", "", "LLM model name")
 	root.Flags().StringVar(&flags.output, "output", "", "Output: cli or discord")
 	root.Flags().BoolVar(&flags.jsonOutput, "json", false, "Write machine-readable JSON")
 	root.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Show the generated payload without sending it")
+	root.Flags().BoolVar(&flags.commitOnly, "commit-only", false, "Print only the generated commit message")
+	root.Flags().BoolVar(&flags.summaryOnly, "summary-only", false, "Print only the generated summary")
 	root.AddCommand(newConfigCommand())
 	root.AddCommand(newManCommand())
 	return root
@@ -215,7 +231,7 @@ func runBotMode(ctx context.Context, plan runtimePlan, diff gitdiff.Diff) error 
 	return (output.BotRelay{WebhookURL: plan.cfg.Discord.WebhookURL, Sender: plan.cfg.User.DiscordName}).Send(ctx, diff.RawBody)
 }
 
-func runLLMMode(ctx context.Context, stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, jsonOut bool) error {
+func runLLMMode(ctx context.Context, stdout, stderr io.Writer, plan runtimePlan, diff gitdiff.Diff, jsonOut, commitOnly, summaryOnly bool) error {
 	if plan.provider == providerLocal {
 		hardware.Warn(stderr, plan.model, hardware.TotalRAM)
 	}
@@ -229,6 +245,12 @@ func runLLMMode(ctx context.Context, stdout, stderr io.Writer, plan runtimePlan,
 	}
 	if jsonOut {
 		return output.JSON(stdout, result)
+	}
+	if commitOnly {
+		return output.CommitOnly(stdout, result)
+	}
+	if summaryOnly {
+		return output.SummaryOnly(stdout, result)
 	}
 	if plan.output == outputDiscord {
 		return (output.Discord{WebhookURL: plan.cfg.Discord.WebhookURL}).Send(ctx, result)

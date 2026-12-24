@@ -76,6 +76,61 @@ func TestDryRunMakesNoHTTPRequests(t *testing.T) {
 	}
 }
 
+func TestCommitOnlyAndSummaryOnlyOutput(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `{"commit":"feat(core): Add path\n\n- Add file","summary":"Adds a file"}`}}}})
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "config.json")
+	config := `{"llm":{"provider":"local","model":"test-model","local_url":"` + server.URL + `"}}`
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GMD_CONFIG_PATH", path)
+	diff := "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"
+	for _, tc := range []struct{ flag, want string }{{"--commit-only", "feat(core): Add path\n\n- Add file\n"}, {"--summary-only", "Adds a file\n"}} {
+		t.Run(tc.flag, func(t *testing.T) {
+			cmd := NewRootCommand()
+			cmd.SetArgs([]string{tc.flag, "--stdin"})
+			cmd.SetIn(strings.NewReader(diff))
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("execute: %v (%s)", err, stderr.String())
+			}
+			if stdout.String() != tc.want {
+				t.Fatalf("stdout = %q, want %q", stdout.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestCommitSummaryAndRefFlagConflicts(t *testing.T) {
+	for _, args := range [][]string{
+		{"--commit-only", "--summary-only"},
+		{"--commit-only", "--json"},
+		{"--summary-only", "--dry-run"},
+		{"--commit-only", "--mode", "bot"},
+		{"--summary-only", "--output", "discord"},
+		{"--ref", "HEAD", "--stdin"},
+		{"--ref", "HEAD", "--staged"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			cmd := NewRootCommand()
+			cmd.SetArgs(args)
+			var stdout bytes.Buffer
+			cmd.SetOut(&stdout)
+			if err := cmd.Execute(); err == nil {
+				t.Fatalf("args %v unexpectedly succeeded", args)
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout on invalid flags = %q", stdout.String())
+			}
+		})
+	}
+}
+
 func TestDryRunDefaultsToFormattedText(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(configPath, []byte(`{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"local","model":"test-model"}}`), 0600); err != nil {
