@@ -76,6 +76,55 @@ func TestDryRunMakesNoHTTPRequests(t *testing.T) {
 	}
 }
 
+func TestDiffOnlyJSONWorksWithoutConfigOrProviderKeys(t *testing.T) {
+	t.Setenv("GMD_CONFIG_PATH", filepath.Join(t.TempDir(), "missing", "config.json"))
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	diff := "diff --git a/file.go b/file.go\n--- a/file.go\n+++ b/file.go\n@@ -1 +1,2 @@\n-old\n+new\n+line\n"
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--diff-only", "--json", "--stdin"})
+	cmd.SetIn(strings.NewReader(diff))
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute: %v (stderr: %s)", err, stderr.String())
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(stdout.Bytes(), &document); err != nil {
+		t.Fatalf("decode output %q: %v", stdout.String(), err)
+	}
+	for _, key := range []string{"stats", "files", "diff", "truncated", "commit_rules"} {
+		if _, ok := document[key]; !ok {
+			t.Errorf("missing key %q in %v", key, document)
+		}
+	}
+	if len(document) != 5 {
+		t.Fatalf("top-level keys = %v", document)
+	}
+}
+
+func TestDiffOnlyFlagConflicts(t *testing.T) {
+	for _, args := range [][]string{
+		{"--diff-only", "--commit-only"},
+		{"--diff-only", "--summary-only"},
+		{"--diff-only", "--mode", "bot"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			cmd := NewRootCommand()
+			cmd.SetArgs(args)
+			var stdout bytes.Buffer
+			cmd.SetOut(&stdout)
+			if err := cmd.Execute(); err == nil {
+				t.Fatalf("args %v unexpectedly succeeded", args)
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout on invalid flags = %q", stdout.String())
+			}
+		})
+	}
+}
+
 func TestCommitOnlyAndSummaryOnlyOutput(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `{"commit":"feat(core): Add path\n\n- Add file","summary":"Adds a file"}`}}}})

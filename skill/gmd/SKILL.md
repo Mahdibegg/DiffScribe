@@ -1,0 +1,17 @@
+---
+name: gmd
+description: Generate commit messages, summarize staged or unstaged Git diffs, or prepare a Git commit from the current changes.
+compatibility: Requires git and the gmd binary on PATH.
+---
+
+# Generate a commit proposal with gmd
+
+Use this skill when the user asks for a commit message, a summary of Git changes, or help preparing a commit.
+
+1. Run `git status --short` to understand which files are changed and whether changes are staged.
+2. If the user specifically asks about staged changes, use `gmd --staged`. Otherwise use `gmd` for the working tree diff. Do not stage files or create a commit unless the user asks.
+3. Prefer the configured model path when it is available: run `gmd --staged --json` or `gmd --json` as appropriate, then parse `stats`, `files`, `commit`, and `summary` from the JSON result.
+4. Use the host agent model when the configured provider/model is unavailable or unconfigured, or when the user prefers it. Run `gmd --staged --diff-only --json` or `gmd --diff-only --json` with the same source choice. Draft the commit message and summary from the returned `diff`, `stats`, `files`, and `commit_rules`. Follow the supplied commit format and type priority. Do not claim details that are not supported by the diff.
+5. Show the proposed commit message and summary to the user. Ask for confirmation before running `git commit`; only commit after confirmation.
+
+If either command fails, report the error and do not silently switch diff sources.

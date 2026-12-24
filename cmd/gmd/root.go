@@ -29,6 +29,7 @@ const (
 type rootFlags struct {
 	staged, stdin, jsonOutput, dryRun  bool
 	commitOnly, summaryOnly            bool
+	diffOnly                           bool
 	mode, provider, model, output, ref string
 }
 
@@ -73,6 +74,22 @@ func NewRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if flags.diffOnly {
+				if flags.commitOnly || flags.summaryOnly || (cmd.Flags().Changed("mode") && flags.mode == modeBot) {
+					return fmt.Errorf("--diff-only cannot be combined with --commit-only, --summary-only, or --mode bot")
+				}
+				if flags.staged && flags.stdin {
+					return fmt.Errorf("--staged and --stdin are mutually exclusive")
+				}
+				if flags.ref != "" && (flags.stdin || flags.staged) {
+					return fmt.Errorf("--ref cannot be combined with --stdin or --staged")
+				}
+				diff, err := gitdiff.Read(cmd.Context(), gitdiff.Options{Staged: flags.staged, Ref: flags.ref, ReadStdin: flags.stdin, Stdin: cmd.InOrStdin()})
+				if err != nil {
+					return err
+				}
+				return output.DiffOnly(cmd.OutOrStdout(), diff, flags.jsonOutput)
+			}
 			if flags.staged && flags.stdin {
 				return fmt.Errorf("--staged and --stdin are mutually exclusive")
 			}
@@ -131,6 +148,7 @@ func NewRootCommand() *cobra.Command {
 	root.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Show the generated payload without sending it")
 	root.Flags().BoolVar(&flags.commitOnly, "commit-only", false, "Print only the generated commit message")
 	root.Flags().BoolVar(&flags.summaryOnly, "summary-only", false, "Print only the generated summary")
+	root.Flags().BoolVar(&flags.diffOnly, "diff-only", false, "Print diff context and commit rules for a host AI agent")
 	root.AddCommand(newConfigCommand())
 	root.AddCommand(newManCommand())
 	return root

@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	gitdiff "github.com/mahdi/DiffScribe/internal/git"
 	"github.com/mahdi/DiffScribe/internal/llm"
 )
 
@@ -18,6 +19,43 @@ type Document struct {
 	Files   []string `json:"files"`
 	Commit  string   `json:"commit"`
 	Summary string   `json:"summary"`
+}
+
+// DiffContext is the host-agent input contract for --diff-only --json.
+type DiffContext struct {
+	Stats       Stats    `json:"stats"`
+	Files       []string `json:"files"`
+	Diff        string   `json:"diff"`
+	Truncated   bool     `json:"truncated"`
+	CommitRules struct {
+		Format       string   `json:"format"`
+		TypePriority []string `json:"type_priority"`
+	} `json:"commit_rules"`
+}
+
+// DiffOnly writes diff context without loading or invoking a configured model.
+func DiffOnly(w io.Writer, diff gitdiff.Diff, jsonOut bool) error {
+	if jsonOut {
+		context := DiffContext{
+			Stats:     Stats{Added: diff.Added, Removed: diff.Removed},
+			Files:     diff.Files,
+			Diff:      diff.Body,
+			Truncated: len(diff.RawBody) != len(diff.Body),
+		}
+		context.CommitRules.Format = "type(scope): Subject\\n\\n- Imperative bullet (max 5, no trailing period)"
+		context.CommitRules.TypePriority = []string{"feat", "fix", "refactor", "docs", "chore"}
+		encoder := json.NewEncoder(w)
+		encoder.SetEscapeHTML(false)
+		return encoder.Encode(context)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Changes: +%d/-%d across %d files\n", diff.Added, diff.Removed, len(diff.Files))
+	if len(diff.Files) > 0 {
+		fmt.Fprintf(&b, "Files: %s\n", join(diff.Files))
+	}
+	fmt.Fprintf(&b, "\n%s", diff.Body)
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 func NewDocument(r llm.Result) Document {

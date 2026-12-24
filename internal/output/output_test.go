@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	gitdiff "github.com/mahdi/DiffScribe/internal/git"
 	"github.com/mahdi/DiffScribe/internal/llm"
 )
 
@@ -24,6 +25,37 @@ func TestJSONOutput(t *testing.T) {
 	}
 	if got.Stats.Added != 2 || got.Stats.Removed != 1 || got.Commit != "Fix: issue" || got.Summary != "Fixes it" || len(got.Files) != 1 {
 		t.Fatalf("document = %#v", got)
+	}
+}
+
+func TestDiffOnlyJSONSchema(t *testing.T) {
+	diff, err := gitdiff.Parse("diff --git a/cmd/gmd/root.go b/cmd/gmd/root.go\n--- a/cmd/gmd/root.go\n+++ b/cmd/gmd/root.go\n@@ -1 +1,2 @@\n-old\n+new\n+line\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := DiffOnly(&out, diff, true); err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out.String()), &document); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"stats", "files", "diff", "truncated", "commit_rules"}
+	if len(document) != len(want) {
+		t.Fatalf("keys = %v", document)
+	}
+	for _, key := range want {
+		if _, ok := document[key]; !ok {
+			t.Errorf("missing key %q", key)
+		}
+	}
+	var context DiffContext
+	if err := json.Unmarshal([]byte(out.String()), &context); err != nil {
+		t.Fatal(err)
+	}
+	if context.Stats.Added != 2 || context.Stats.Removed != 1 || len(context.Files) != 1 || context.Files[0] != "cmd/gmd/root.go" || context.Truncated || context.CommitRules.Format != "type(scope): Subject\\n\\n- Imperative bullet (max 5, no trailing period)" {
+		t.Fatalf("context = %#v", context)
 	}
 }
 
