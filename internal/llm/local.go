@@ -35,6 +35,8 @@ func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 		"model":           model,
 		"messages":        []map[string]string{{"role": "user", "content": prompt}},
 		"stream":          false,
+		"temperature":     0,
+		"seed":            42,
 		"response_format": map[string]string{"type": "json_object"},
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base, bytes.NewReader(body))

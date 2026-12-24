@@ -16,12 +16,31 @@ func BuildPrompt(d gitdiff.Diff) string {
 		Removed int      `json:"removed"`
 		Files   []string `json:"files"`
 	}{d.Body, d.Added, d.Removed, d.Files})
-	return `Analyze this git diff and return only a JSON object with keys "commit" and "summary".
-The commit must use type(scope): Subject, with no scope parentheses when no scope is clear.
-Choose the type by this strict priority when multiple apply: feat > fix > refactor > docs > chore.
-After the subject, include at most 5 imperative bullet lines. Capitalize the subject and each bullet; bullets must not end in periods. Do not add any prefix before the commit type.
-Write a concise, conversational summary. Keep both commit and summary in the JSON response.
-Example: {"commit":"feat(scope): Subject\n\n- Bullet one","summary":"A concise summary."}
+
+	return `You are a strict git diff analyzer. Analyze the JSON diff data below and return ONLY a single valid JSON object with exactly two keys: "commit" and "summary". Do not add markdown fences, explanations, or extra keys.
+
+RULES FOR "commit":
+1. First line (header):
+   - Format: type(scope): Subject
+   - Omit parentheses when no clear scope exists: type: Subject
+   - Allowed types in strict priority order (pick the highest that applies): feat > fix > refactor > docs > chore > test
+   - Capitalize the first letter of Subject
+   - Use imperative mood ("Add", "Fix", "Update", not "Added", "Fixes", "Updating")
+   - Maximum 72 characters, no trailing period
+2. Blank line immediately after the header (\n\n).
+3. Body bullets:
+   - Include 2 to 5 bullet lines, each starting with "- "
+   - Write each bullet in imperative mood, capitalized, with NO trailing period
+   - Name the actual files, flags, functions, or behaviors changed in the diff
+   - NEVER write vague filler like "- Add file", "- Update code", or "- Minor changes"
+   - Do not repeat statistics (line counts or file counts) in the bullets
+
+RULES FOR "summary":
+- Write 1 to 2 concise, plain-English sentences explaining what changed and why it matters.
+- End with a period. Do not include markdown or bullet points.
+
+EXAMPLE OUTPUT:
+{"commit":"feat(cli): Add --diff-only flag and validate incompatible flags\n\n- Add --diff-only flag to cmd/gmd/root.go to output raw diff context\n- Reject --diff-only when combined with --commit-only or --summary-only\n- Enforce mutual exclusivity between --stdin, --staged, and --ref flags\n- Update output tests in internal/output/output_test.go for new flag behavior","summary":"Added support for the --diff-only flag to output raw diff context for external tools. Also enforced flag validation to prevent conflicting CLI options from being used together."}
 
 Diff data:
 ` + string(input)
