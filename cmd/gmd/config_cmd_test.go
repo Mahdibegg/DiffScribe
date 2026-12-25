@@ -30,7 +30,7 @@ func TestConfigListModeAndProviderFiltering(t *testing.T) {
 	}{
 		{"local", `{"mode":{"default":"llm"},"output":{"default":"cli"},"llm":{"provider":"local","model":"m","local_url":"http://local"}}`, []string{"mode.default=llm", "llm.local_url=http://local"}, []string{"llm.api_url", "discord.webhook_url"}},
 		{"custom discord", `{"mode":{"default":"llm"},"output":{"default":"discord"},"llm":{"provider":"custom","model":"m","api_url":"http://custom"},"discord":{"webhook_url":"https://discord.invalid/secret"}}`, []string{"llm.api_url=http://custom", "discord.webhook_url=https://disc/***"}, []string{"llm.local_url", "discord.channel_id"}},
-		{"bot", `{"mode":{"default":"bot"},"discord":{"channel_id":"123","webhook_url":"https://discord.invalid/secret"}}`, []string{"discord.channel_id=123", "user.discord_name="}, []string{"output.default", "llm.provider", "llm.local_url"}},
+		{"bot", `{"mode":{"default":"bot"},"discord":{"channel_id":"123","webhook_url":"https://discord.invalid/secret"}}`, []string{"discord.webhook_url=https://disc/***", "user.discord_name="}, []string{"output.default", "llm.provider", "llm.local_url", "discord.channel_id"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.json")
@@ -91,6 +91,12 @@ func TestConfigListAllAndShowSecrets(t *testing.T) {
 
 func TestConfigGetSetUnsetAndInvalidFlagCombinations(t *testing.T) {
 	t.Setenv("GMD_CONFIG_PATH", filepath.Join(t.TempDir(), "config.json"))
+	if _, err := runConfigCLI(t, "discord.channel_id"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Fatalf("channel ID get error = %v", err)
+	}
+	if _, err := runConfigCLI(t, "discord.channel_id", "123"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Fatalf("channel ID set error = %v", err)
+	}
 	if _, err := runConfigCLI(t, "user.discord_name", "alice"); err != nil {
 		t.Fatal(err)
 	}

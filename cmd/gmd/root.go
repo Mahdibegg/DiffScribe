@@ -208,9 +208,6 @@ func validateRuntime(errOut io.Writer, plan runtimePlan) error {
 	if strings.TrimSpace(plan.cfg.Discord.WebhookURL) == "" {
 		missing = append(missing, "discord.webhook_url (gmd config discord.webhook_url <url>)")
 	}
-	if strings.TrimSpace(plan.cfg.Discord.ChannelID) == "" {
-		missing = append(missing, "discord.channel_id (gmd config discord.channel_id <id>)")
-	}
 	if len(missing) > 0 {
 		return warnConfig(errOut, "bot mode requires "+strings.Join(missing, " and ")+".")
 	}

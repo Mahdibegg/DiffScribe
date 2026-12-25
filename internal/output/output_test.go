@@ -3,6 +3,7 @@ package output
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -132,16 +133,22 @@ func TestDiscordErrorIncludesResponseSnippet(t *testing.T) {
 func TestBotRelayChunksAndRetries429(t *testing.T) {
 	var bodies []string
 	var delays []time.Duration
-	attempts := 0
+	chunkAttempts := 0
 	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost && r.URL.Query().Get("wait") == "true" {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"msg1"}`)), Header: make(http.Header)}, nil
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages/msg1") {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+		}
 		var body struct {
 			Content string `json:"content"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			return nil, err
 		}
-		attempts++
-		if attempts == 1 {
+		chunkAttempts++
+		if chunkAttempts == 1 {
 			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader(`{"retry_after":0.001}`)), Header: make(http.Header)}, nil
 		}
 		bodies = append(bodies, body.Content)
@@ -152,15 +159,47 @@ func TestBotRelayChunksAndRetries429(t *testing.T) {
 	if err := relay.Send(context.Background(), diff); err != nil {
 		t.Fatal(err)
 	}
-	if attempts != 5 || len(bodies) != 4 || len(bodies[0]) > 1980 || len(bodies[1]) > 1980 || len(bodies[2]) > 1980 || bodies[3] != EndOfDiffMarker+"deadbeef>>>" {
-		t.Fatalf("attempts=%d bodies=%q", attempts, bodies)
+	if chunkAttempts != 5 || len(bodies) != 4 || len(bodies[0]) > 1980 || len(bodies[1]) > 1980 || len(bodies[2]) > 1980 || bodies[3] != EndOfDiffMarker+"deadbeef>>>" {
+		t.Fatalf("attempts=%d bodies=%q", chunkAttempts, bodies)
 	}
 	for _, body := range bodies[:3] {
 		if !strings.HasPrefix(body, "<<<GMD_CHUNK:deadbeef:alice>>>\n") {
 			t.Fatalf("chunk missing session header: %q", body)
 		}
 	}
-	if len(delays) != 4 || delays[0] != time.Millisecond || delays[1] != time.Second || delays[2] != time.Second || delays[3] != time.Second {
+	if len(delays) != 5 || delays[0] != botPingWait || delays[1] != time.Millisecond || delays[2] != time.Second || delays[3] != time.Second || delays[4] != time.Second {
+		t.Fatalf("delays = %v", delays)
+	}
+}
+
+func TestBotRelayAbortsAndCleansUpWhenBotOffline(t *testing.T) {
+	var chunks, deletes int
+	var delays []time.Duration
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Query().Get("wait") == "true":
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"msg1"}`)), Header: make(http.Header)}, nil
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages/msg1"):
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"msg1"}`)), Header: make(http.Header)}, nil
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/messages/msg1"):
+			deletes++
+			return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+		case r.Method == http.MethodPost:
+			chunks++
+			return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+		default:
+			return nil, fmt.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+	})}
+	relay := BotRelay{WebhookURL: "http://mock/webhook?thread_id=42", SessionID: func() string { return "deadbeef" }, Client: client, Sleep: func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }}
+	err := relay.Send(context.Background(), "diff")
+	if err == nil || !strings.Contains(err.Error(), "gmd-bot") {
+		t.Fatalf("Send error = %v", err)
+	}
+	if chunks != 0 || deletes != 1 {
+		t.Fatalf("chunks=%d deletes=%d", chunks, deletes)
+	}
+	if len(delays) != 1 || delays[0] != botPingWait {
 		t.Fatalf("delays = %v", delays)
 	}
 }

@@ -26,7 +26,6 @@ type Config struct {
 	} `json:"llm"`
 	Discord struct {
 		WebhookURL string `json:"webhook_url"`
-		ChannelID  string `json:"channel_id"`
 	} `json:"discord"`
 	User struct {
 		DiscordName string `json:"discord_name"`
@@ -44,7 +43,7 @@ func Defaults() Config {
 }
 
 func Keys() []string {
-	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "llm.api_url", "discord.webhook_url", "discord.channel_id", "user.discord_name"}
+	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "llm.api_url", "discord.webhook_url", "user.discord_name"}
 }
 
 // KeysForConfig returns configuration keys relevant to the selected mode and
@@ -64,7 +63,7 @@ func KeysForConfig(c Config) []string {
 			keys = append(keys, "discord.webhook_url", "user.discord_name")
 		}
 	case "bot":
-		keys = append(keys, "discord.webhook_url", "discord.channel_id", "user.discord_name")
+		keys = append(keys, "discord.webhook_url", "user.discord_name")
 	}
 	return keys
 }
@@ -231,8 +230,6 @@ func get(c Config, k string) string {
 		return c.LLM.APIURL
 	case "discord.webhook_url":
 		return c.Discord.WebhookURL
-	case "discord.channel_id":
-		return c.Discord.ChannelID
 	case "user.discord_name":
 		return c.User.DiscordName
 	default:
@@ -255,8 +252,6 @@ func assign(c *Config, k, v string) error {
 		c.LLM.APIURL = v
 	case "discord.webhook_url":
 		c.Discord.WebhookURL = v
-	case "discord.channel_id":
-		c.Discord.ChannelID = v
 	case "user.discord_name":
 		c.User.DiscordName = v
 	default:

@@ -31,8 +31,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if cfg.Discord.ChannelID == "" {
-		log.Fatal("discord.channel_id is required")
+	channelID := strings.TrimSpace(os.Getenv("DISCORD_CHANNEL_ID"))
+	if channelID == "" {
+		log.Fatal("DISCORD_CHANNEL_ID is required")
 	}
 	token := os.Getenv("DISCORD_TOKEN")
 	if token == "" {
@@ -42,7 +43,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	b := &bot{channel: cfg.Discord.ChannelID, analyze: llm.Analyzer{Provider: provider}}
+	b := &bot{channel: channelID, analyze: llm.Analyzer{Provider: provider}}
 	session, err := discordgo.New("Bot " + token)
 	if err != nil {
 		log.Fatal(err)
@@ -56,7 +57,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer session.Close()
-	log.Printf("Monitoring Discord channel %s", cfg.Discord.ChannelID)
+	log.Printf("Monitoring Discord channel %s", channelID)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	<-stop

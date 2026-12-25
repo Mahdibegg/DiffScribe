@@ -470,12 +470,12 @@ func TestMissingLocalModelKeepsStdoutEmpty(t *testing.T) {
 	}
 }
 
-func TestPreflightRejectsBotModeWithoutWebhookOrChannel(t *testing.T) {
+func TestPreflightRejectsBotModeWithoutWebhook(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		config string
 		want   []string
-	}{{"both", `{}`, []string{"discord.webhook_url", "discord.channel_id"}}, {"channel", `{"discord":{"webhook_url":"https://example.invalid/hook"}}`, []string{"discord.channel_id"}}} {
+	}{{"missing webhook", `{}`, []string{"discord.webhook_url"}}} {
 		t.Run(tc.name, func(t *testing.T) {
 			configPath := filepath.Join(t.TempDir(), "config.json")
 			if err := os.WriteFile(configPath, []byte(tc.config), 0600); err != nil {

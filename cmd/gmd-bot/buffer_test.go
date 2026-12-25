@@ -9,7 +9,16 @@ import (
 )
 
 func TestParseRelayMessage(t *testing.T) {
-	kind, id, sender, payload := parseRelayMessage("<<<GMD_CHUNK:s1:alice>>>\nfirst\n")
+	kind, id, sender, payload := parseRelayMessage("<<<GMD_PING:deadbeef>>>")
+	if kind != kindPing || id != "deadbeef" || sender != "" || payload != "" {
+		t.Fatalf("parsed ping = %v %q %q %q", kind, id, sender, payload)
+	}
+	for _, invalid := range []string{"<<<GMD_PING:>>>", "<<<GMD_PING:a:b>>>", "<<<GMD_PING:a\nb>>>"} {
+		if kind, _, _, _ := parseRelayMessage(invalid); kind != kindIgnore {
+			t.Errorf("invalid ping %q parsed as %v", invalid, kind)
+		}
+	}
+	kind, id, sender, payload = parseRelayMessage("<<<GMD_CHUNK:s1:alice>>>\nfirst\n")
 	if kind != kindChunk || id != "s1" || sender != "alice" || payload != "first\n" {
 		t.Fatalf("parsed chunk = %v %q %q %q", kind, id, sender, payload)
 	}
@@ -19,6 +28,17 @@ func TestParseRelayMessage(t *testing.T) {
 	}
 	if kind, _, _, _ := parseRelayMessage("ordinary chat"); kind != kindIgnore {
 		t.Fatalf("ordinary message kind = %v", kind)
+	}
+}
+
+func TestSessionManagerPingIsDeletedWithoutBufferOrFlush(t *testing.T) {
+	flushed := false
+	m := NewSessionManager(time.Hour, func(_, _, _ string) { flushed = true })
+	if !m.Handle("channel", "<<<GMD_PING:deadbeef>>>") {
+		t.Fatal("ping was not accepted for deletion")
+	}
+	if len(m.buffers) != 0 || flushed {
+		t.Fatalf("ping created state or flushed diff: buffers=%d flushed=%v", len(m.buffers), flushed)
 	}
 }
 

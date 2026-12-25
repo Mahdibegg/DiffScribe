@@ -28,7 +28,7 @@ func TestKeysForConfig(t *testing.T) {
 	}{
 		{"llm local cli", func(*Config) {}, []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url"}},
 		{"llm custom discord", func(c *Config) { c.LLM.Provider = "custom"; c.Output.Default = "discord" }, []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.api_url", "discord.webhook_url", "user.discord_name"}},
-		{"bot", func(c *Config) { c.Mode.Default = "bot" }, []string{"mode.default", "discord.webhook_url", "discord.channel_id", "user.discord_name"}},
+		{"bot", func(c *Config) { c.Mode.Default = "bot" }, []string{"mode.default", "discord.webhook_url", "user.discord_name"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -120,6 +120,15 @@ func TestListAndUnknownKeys(t *testing.T) {
 	}
 	if err := s.Set("bad.key", "x"); err == nil {
 		t.Fatal("expected unknown-key error")
+	}
+	if _, err := s.Get("discord.channel_id"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Errorf("Get(discord.channel_id) error = %v", err)
+	}
+	if err := s.Set("discord.channel_id", "123"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Errorf("Set(discord.channel_id) error = %v", err)
+	}
+	if err := s.Unset("discord.channel_id"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Errorf("Unset(discord.channel_id) error = %v", err)
 	}
 	for _, key := range []string{"bot.max_chunk_length", "bot.delay_seconds"} {
 		if _, err := s.Get(key); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {

@@ -12,9 +12,17 @@ const (
 	kindIgnore messageKind = iota
 	kindChunk
 	kindEnd
+	kindPing
 )
 
 func parseRelayMessage(content string) (messageKind, string, string, string) {
+	if strings.HasPrefix(content, "<<<GMD_PING:") && strings.HasSuffix(content, ">>>") {
+		id := strings.TrimSuffix(strings.TrimPrefix(content, "<<<GMD_PING:"), ">>>")
+		if id != "" && !strings.ContainsAny(id, ":\r\n") {
+			return kindPing, id, "", ""
+		}
+		return kindIgnore, "", "", ""
+	}
 	if strings.HasPrefix(content, "<<<GMD_END_OF_DIFF:") && strings.HasSuffix(content, ">>>") {
 		id := strings.TrimSuffix(strings.TrimPrefix(content, "<<<GMD_END_OF_DIFF:"), ">>>")
 		if id != "" && !strings.ContainsAny(id, ":\r\n") {
@@ -65,6 +73,9 @@ func (m *SessionManager) Handle(channelID, content string) bool {
 	}
 	if kind == kindEnd {
 		m.flush(id, nil)
+		return true
+	}
+	if kind == kindPing {
 		return true
 	}
 	m.mu.Lock()
