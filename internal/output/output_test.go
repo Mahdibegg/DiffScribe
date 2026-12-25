@@ -120,6 +120,57 @@ func TestDiscordEmbedPayload(t *testing.T) {
 	}
 }
 
+func TestDiscordSplitModesAndSenderFooter(t *testing.T) {
+	for _, tc := range []struct {
+		name, only, sender, wantTitle, wantDescription, wantFooter string
+		wantFields                                                 []string
+	}{
+		{name: "full", sender: " Alice ", wantTitle: "feat(core): Add path", wantDescription: "Adds a file", wantFooter: "Requested by Alice", wantFields: []string{"Commit", "Changes"}},
+		{name: "commit", only: "commit", sender: "Alice", wantTitle: "feat(core): Add path", wantFooter: "Requested by Alice", wantFields: []string{"Commit", "Changes"}},
+		{name: "summary", only: "summary", wantTitle: "Diff Summary", wantDescription: "Adds a file", wantFooter: "Requested by anonymous", wantFields: []string{"Changes"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				var payload struct {
+					Embeds []struct {
+						Title       string `json:"title"`
+						Description string `json:"description"`
+						Fields      []struct{ Name, Value string }
+						Footer      struct {
+							Text string `json:"text"`
+						}
+					} `json:"embeds"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					return nil, err
+				}
+				if len(payload.Embeds) != 1 {
+					t.Errorf("embeds = %#v", payload.Embeds)
+					return nil, fmt.Errorf("expected one embed")
+				}
+				embed := payload.Embeds[0]
+				if embed.Title != tc.wantTitle || embed.Description != tc.wantDescription || embed.Footer.Text != tc.wantFooter {
+					t.Errorf("embed title=%q description=%q footer=%q", embed.Title, embed.Description, embed.Footer.Text)
+				}
+				if len(embed.Fields) != len(tc.wantFields) {
+					t.Errorf("fields = %#v", embed.Fields)
+				} else {
+					for i, name := range tc.wantFields {
+						if embed.Fields[i].Name != name {
+							t.Errorf("field %d name = %q, want %q", i, embed.Fields[i].Name, name)
+						}
+					}
+				}
+				return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+			})}
+			err := (Discord{WebhookURL: "http://mock", Client: client, Only: tc.only, Sender: tc.sender}).Send(context.Background(), llm.Result{Commit: "feat(core): Add path", Summary: "Adds a file"})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestDiscordErrorIncludesResponseSnippet(t *testing.T) {
 	client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader("invalid embed title")), Header: make(http.Header)}, nil

@@ -161,7 +161,6 @@ func TestCommitSummaryAndRefFlagConflicts(t *testing.T) {
 		{"--commit-only", "--json"},
 		{"--summary-only", "--dry-run"},
 		{"--commit-only", "--mode", "bot"},
-		{"--summary-only", "--output", "discord"},
 		{"--ref", "HEAD", "--stdin"},
 		{"--ref", "HEAD", "--staged"},
 	} {
@@ -177,6 +176,119 @@ func TestCommitSummaryAndRefFlagConflicts(t *testing.T) {
 				t.Fatalf("stdout on invalid flags = %q", stdout.String())
 			}
 		})
+	}
+}
+
+func TestSplitOnlyDiscordOutput(t *testing.T) {
+	var got []struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Fields      []struct {
+			Name string `json:"name"`
+		} `json:"fields"`
+		Footer struct {
+			Text string `json:"text"`
+		} `json:"footer"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hook" {
+			var payload struct {
+				Embeds []struct {
+					Title       string `json:"title"`
+					Description string `json:"description"`
+					Fields      []struct {
+						Name string `json:"name"`
+					} `json:"fields"`
+					Footer struct {
+						Text string `json:"text"`
+					} `json:"footer"`
+				} `json:"embeds"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decode webhook: %v", err)
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if len(payload.Embeds) != 1 {
+				t.Errorf("embeds = %#v", payload.Embeds)
+				http.Error(w, "bad embeds", http.StatusBadRequest)
+				return
+			}
+			got = append(got, payload.Embeds[0])
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `{"commit":"feat(core): Add path\n\n- Add file","summary":"Adds a file"}`}}}})
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "config.json")
+	config := `{"user":{"discord_name":"Alice"},"llm":{"provider":"local","model":"test-model","local_url":"` + server.URL + `"},"discord":{"webhook_url":"` + server.URL + `/hook"}}`
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GMD_CONFIG_PATH", path)
+	diff := "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"
+	for _, tc := range []struct {
+		flag, title, description string
+		fields                   []string
+	}{
+		{"--summary-only", "Diff Summary", "Adds a file", []string{"Changes"}},
+		{"--commit-only", "feat(core): Add path", "", []string{"Commit", "Changes"}},
+	} {
+		cmd := NewRootCommand()
+		cmd.SetArgs([]string{tc.flag, "--output", "discord", "--stdin"})
+		cmd.SetIn(strings.NewReader(diff))
+		var stdout, stderr bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%s execute: %v (%s)", tc.flag, err, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("%s wrote stdout %q", tc.flag, stdout.String())
+		}
+		if len(got) != 1 {
+			t.Fatalf("%s captured %d embeds", tc.flag, len(got))
+		}
+		embed := got[0]
+		if embed.Title != tc.title || embed.Description != tc.description || embed.Footer.Text != "Requested by Alice" {
+			t.Errorf("%s embed = %#v", tc.flag, embed)
+		}
+		if len(embed.Fields) != len(tc.fields) {
+			t.Fatalf("%s fields = %#v", tc.flag, embed.Fields)
+		}
+		for i, name := range tc.fields {
+			if embed.Fields[i].Name != name {
+				t.Errorf("%s field %d = %q, want %q", tc.flag, i, embed.Fields[i].Name, name)
+			}
+		}
+		got = got[:0]
+	}
+}
+
+func TestFormatCommand(t *testing.T) {
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"format"})
+	cmd.SetIn(strings.NewReader("FEAT(API): add endpoint.\n- first."))
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stdout.String(), "feat(api): Add endpoint\n\n- First\n"; got != want {
+		t.Fatalf("format output = %q, want %q", got, want)
+	}
+
+	cmd = NewRootCommand()
+	cmd.SetArgs([]string{"format"})
+	cmd.SetIn(strings.NewReader(" \n"))
+	stdout.Reset()
+	cmd.SetOut(&stdout)
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "no commit message provided on stdin") {
+		t.Fatalf("empty format error = %v", err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("empty format wrote stdout %q", stdout.String())
 	}
 }
 

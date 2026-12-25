@@ -15,6 +15,8 @@ import (
 
 type Discord struct {
 	WebhookURL string
+	Sender     string
+	Only       string
 	Client     *http.Client
 }
 
@@ -24,12 +26,24 @@ func (d Discord) Send(ctx context.Context, r llm.Result) error {
 	}
 	commitLines := strings.SplitN(r.Commit, "\n", 2)
 	title := truncateRunes(strings.TrimSpace(commitLines[0]), 256)
-	commit := truncateRunes(r.Commit, 1000)
-	fields := []any{
-		map[string]any{"name": "Commit", "value": "```\n" + commit + "\n```", "inline": false},
-		map[string]any{"name": "Changes", "value": fmt.Sprintf("+%d/-%d across %d files", r.Added, r.Removed, len(r.Files)), "inline": true},
+	commit := truncateRunes(r.Commit, 992)
+	fields := []any{}
+	if d.Only != "summary" {
+		fields = append(fields, map[string]any{"name": "Commit", "value": "```\n" + commit + "\n```", "inline": false})
 	}
-	payload := map[string]any{"embeds": []any{map[string]any{"title": title, "description": truncateRunes(r.Summary, 4000), "fields": fields}}}
+	fields = append(fields, map[string]any{"name": "Changes", "value": fmt.Sprintf("+%d/-%d across %d files", r.Added, r.Removed, len(r.Files)), "inline": true})
+	if d.Only == "summary" {
+		title = "Diff Summary"
+	}
+	embed := map[string]any{
+		"title":  title,
+		"fields": fields,
+		"footer": map[string]any{"text": "Requested by " + discordSender(d.Sender)},
+	}
+	if d.Only != "commit" {
+		embed["description"] = truncateRunes(r.Summary, 4000)
+	}
+	payload := map[string]any{"embeds": []any{embed}}
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -57,6 +71,13 @@ func (d Discord) Send(ctx context.Context, r llm.Result) error {
 		return fmt.Errorf("Discord webhook returned HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func discordSender(sender string) string {
+	if sender = strings.TrimSpace(sender); sender == "" {
+		return "anonymous"
+	}
+	return sender
 }
 
 func truncateRunes(s string, limit int) string {

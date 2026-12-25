@@ -105,8 +105,8 @@ func NewRootCommand() *cobra.Command {
 				return err
 			}
 			if flags.commitOnly || flags.summaryOnly {
-				if flags.jsonOutput || flags.dryRun || plan.mode == modeBot || plan.output == outputDiscord {
-					return fmt.Errorf("--commit-only and --summary-only require llm mode, cli output, and cannot be combined with --json or --dry-run")
+				if flags.jsonOutput || flags.dryRun || plan.mode == modeBot {
+					return fmt.Errorf("--commit-only and --summary-only require llm mode and cannot be combined with --json or --dry-run")
 				}
 			}
 
@@ -151,6 +151,7 @@ func NewRootCommand() *cobra.Command {
 	root.Flags().BoolVar(&flags.diffOnly, "diff-only", false, "Print diff context and commit rules for a host AI agent")
 	root.AddCommand(newConfigCommand())
 	root.AddCommand(newManCommand())
+	root.AddCommand(newFormatCommand())
 	return root
 }
 
@@ -261,14 +262,20 @@ func runLLMMode(ctx context.Context, stdout, stderr io.Writer, plan runtimePlan,
 	if jsonOut {
 		return output.JSON(stdout, result)
 	}
+	if plan.output == outputDiscord {
+		only := ""
+		if commitOnly {
+			only = "commit"
+		} else if summaryOnly {
+			only = "summary"
+		}
+		return (output.Discord{WebhookURL: plan.cfg.Discord.WebhookURL, Sender: plan.cfg.User.DiscordName, Only: only}).Send(ctx, result)
+	}
 	if commitOnly {
 		return output.CommitOnly(stdout, result)
 	}
 	if summaryOnly {
 		return output.SummaryOnly(stdout, result)
-	}
-	if plan.output == outputDiscord {
-		return (output.Discord{WebhookURL: plan.cfg.Discord.WebhookURL}).Send(ctx, result)
 	}
 	return output.CLI(stdout, result)
 }

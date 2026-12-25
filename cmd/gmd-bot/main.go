@@ -101,9 +101,11 @@ func (b *bot) finalize(s *discordgo.Session, channelID, sender, rawDiff string) 
 			{Name: "Summary", Value: safe(result.Summary, 1000), Inline: false},
 		},
 	}
-	if sender != "" && sender != "anonymous" {
-		embed.Footer = &discordgo.MessageEmbedFooter{Text: "Requested by " + sender}
+	sender = strings.TrimSpace(sender)
+	if sender == "" {
+		sender = "anonymous"
 	}
+	embed.Footer = &discordgo.MessageEmbedFooter{Text: "Requested by " + sender}
 	if _, err := s.ChannelMessageSendEmbed(channelID, embed); err != nil {
 		log.Printf("send analysis result: %v", err)
 	}
