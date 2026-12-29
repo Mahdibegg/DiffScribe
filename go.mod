@@ -1,4 +1,4 @@
-module github.com/mahdi/DiffScribe
+module github.com/Mahdibegg/go-mode-diffsum
 
 go 1.22
 

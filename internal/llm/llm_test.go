@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	gitdiff "github.com/mahdi/DiffScribe/internal/git"
+	gitdiff "github.com/Mahdibegg/go-mode-diffsum/internal/git"
 )
 
 func TestParseAndFormat(t *testing.T) {
@@ -17,7 +17,7 @@ func TestParseAndFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Commit != "Feat(core): add thing\n- Add path\n- Fix bug" {
+	if r.Commit != "feat(core): Add thing\n\n- Add path\n- Fix bug" {
 		t.Fatalf("commit = %q", r.Commit)
 	}
 	if _, err := ParseResponse(""); err != ErrEmptyResponse {
@@ -25,6 +25,24 @@ func TestParseAndFormat(t *testing.T) {
 	}
 	if _, err := ParseResponse(`{"commit":"x"}`); err == nil {
 		t.Fatal("expected required summary error")
+	}
+}
+
+func TestFormatCommitUppercasePrefixAndBulletLimit(t *testing.T) {
+	got := FormatCommit("FEAT(API): add endpoint.\n- first.\n- second!\n- third?\n- fourth\n- fifth\n- sixth\nTrailing prose")
+	want := "feat(api): Add endpoint\n\n- First\n- Second\n- Third\n- Fourth\n- Fifth"
+	if got != want {
+		t.Fatalf("FormatCommit() = %q, want %q", got, want)
+	}
+}
+
+func TestParseResponsePreservesBracesInsideJSONString(t *testing.T) {
+	got, err := ParseResponse(`{"commit":"fix: handle empty struct","summary":"Fix empty struct {} handling"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Summary != "Fix empty struct {} handling" {
+		t.Fatalf("summary = %q", got.Summary)
 	}
 }
 
@@ -36,8 +54,27 @@ func TestAnalyzerOverridesStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Added != 2 || r.Removed != 3 || len(r.Files) != 1 || r.Commit != "Fix: repair bug" {
+	if r.Added != 2 || r.Removed != 3 || len(r.Files) != 1 || r.Commit != "fix(core): Repair bug" {
 		t.Fatalf("result: %#v", r)
+	}
+}
+
+func TestEnsureScope(t *testing.T) {
+	tests := []struct {
+		name, commit, want string
+		files              []string
+	}{
+		{"keeps model scope", "fix(api): Repair route", "fix(api): Repair route", []string{"cmd/gmd-bot/main.go"}},
+		{"infers bot", "fix: Repair route", "fix(bot): Repair route", []string{"cmd/gmd-bot/main.go"}},
+		{"infers internal package", "feat: Add parser", "feat(llm): Add parser", []string{"internal/llm/format.go"}},
+		{"ambiguous files use core", "chore: Update files", "chore(core): Update files", []string{"cmd/gmd/root.go", "internal/llm/provider.go"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EnsureScope(tc.commit, tc.files); got != tc.want {
+				t.Errorf("EnsureScope() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -45,11 +82,11 @@ func TestAnalyzerNormalizesNestedCommitObject(t *testing.T) {
 	a := Analyzer{Provider: providerFunc(func(context.Context, string) (string, error) {
 		return `{"commit":{"type":"feat","scope":"parser","subject":"support nested output","bullets":["decode object fields","keep summary"]},"summary":"Handles structured model output."}`, nil
 	})}
-	r, err := a.Analyze(context.Background(), gitdiff.Diff{})
+	r, err := a.Analyze(context.Background(), gitdiff.Diff{Body: "diff"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Commit != "Feat(parser): support nested output\n- Decode object fields\n- Keep summary" {
+	if r.Commit != "feat(parser): Support nested output\n\n- Decode object fields\n- Keep summary" {
 		t.Fatalf("commit = %q", r.Commit)
 	}
 }
@@ -63,7 +100,7 @@ func TestHTTPProviders(t *testing.T) {
 		name, body, want string
 		local            bool
 	}{
-		{"groq", `{"choices":[{"message":{"content":"ok"}}]}`, "ok", false},
+		{"openai-compatible", `{"choices":[{"message":{"content":"ok"}}]}`, "ok", false},
 		{"local", `{"choices":[{"message":{"content":"local ok"}}]}`, "local ok", true},
 	}
 	for _, tc := range checks {
@@ -76,7 +113,7 @@ func TestHTTPProviders(t *testing.T) {
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
 		})}
-		var p Provider = &Groq{APIKey: "test", Model: "m", Endpoint: "http://mock", Client: client}
+		var p Provider = &OpenAICompat{Name: "mock", APIKey: "test", Model: "m", Endpoint: "http://mock", Client: client}
 		if tc.local {
 			p = &Local{BaseURL: "http://mock", Model: "m", Client: client}
 		}
@@ -84,6 +121,47 @@ func TestHTTPProviders(t *testing.T) {
 		if err != nil || got != tc.want {
 			t.Fatalf("%s got %q, %v", tc.name, got, err)
 		}
+	}
+}
+
+func TestAnthropicMessagesRequest(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("x-api-key") != "secret" || r.Header.Get("anthropic-version") != "2023-06-01" {
+			t.Errorf("unexpected headers: %v", r.Header)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"content":[{"type":"text","text":"first "},{"type":"tool_use","text":"ignored"},{"type":"text","text":"second"}]}`)), Header: make(http.Header)}, nil
+	})}
+	got, err := (&Anthropic{APIKey: "secret", Model: "claude-test", Endpoint: "http://mock", Client: client}).Complete(context.Background(), "prompt")
+	if err != nil || got != "first second" {
+		t.Fatalf("Complete() = %q, %v", got, err)
+	}
+}
+
+func TestOpenAICompat404SuggestsModelConfiguration(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)}, nil
+	})}
+	_, err := (&OpenAICompat{Name: "Test", APIKey: "key", Model: "missing", Endpoint: "http://mock", Client: client}).Complete(context.Background(), "prompt")
+	if err == nil || !strings.Contains(err.Error(), "gmd config llm.model <model>") || !strings.Contains(err.Error(), "--model <model>") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestLocal404ListsInstalledModels(t *testing.T) {
+	var calls []string
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls = append(calls, r.URL.Path)
+		if r.Method == http.MethodPost {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("missing")), Header: make(http.Header)}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"models":[{"name":"llama3:latest"},{"name":"qwen2.5"}]}`)), Header: make(http.Header)}, nil
+	})}
+	_, err := (&Local{BaseURL: "http://mock", Model: "missing", Client: client}).Complete(context.Background(), "prompt")
+	if err == nil || !strings.Contains(err.Error(), "llama3:latest, qwen2.5") || !strings.Contains(err.Error(), "ollama pull missing") {
+		t.Fatalf("error = %v", err)
+	}
+	if strings.Join(calls, ",") != "/v1/chat/completions,/v1/models" {
+		t.Fatalf("calls = %v", calls)
 	}
 }
 
@@ -125,14 +203,14 @@ func TestLocalParsesPrefixedJSONResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Commit != "Fix(core): repair parsing" || result.Summary != "Handles prefixed JSON" {
+	if result.Commit != "fix(core): Repair parsing" || result.Summary != "Handles prefixed JSON" {
 		t.Fatalf("result = %#v", result)
 	}
 }
 
 func TestBuildPromptRules(t *testing.T) {
 	p := BuildPrompt(gitdiff.Diff{Body: "diff", Added: 1})
-	for _, part := range []string{"feat > fix > refactor > docs > chore", "at most 5 imperative", "conversational summary"} {
+	for _, part := range []string{"type(scope): Subject", "lowercase", "primary changed package, module, or directory", "feat > fix > refactor > docs > chore", "at most 5 imperative", "conversational summary"} {
 		if !strings.Contains(p, part) {
 			t.Errorf("prompt missing %q", part)
 		}

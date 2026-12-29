@@ -20,6 +20,53 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestKeysForConfig(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*Config)
+		want []string
+	}{
+		{"llm local cli", func(*Config) {}, []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url"}},
+		{"llm custom discord", func(c *Config) { c.LLM.Provider = "custom"; c.Output.Default = "discord" }, []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.api_url", "discord.webhook_url", "user.discord_name"}},
+		{"bot", func(c *Config) { c.Mode.Default = "bot" }, []string{"mode.default", "discord.webhook_url", "user.discord_name"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Defaults()
+			tt.edit(&c)
+			got := KeysForConfig(c)
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("KeysForConfig() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCorruptConfigIsNotOverwritten(t *testing.T) {
+	s := testStore(t)
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const content = "{broken"
+	if err := os.WriteFile(s.Path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Load()
+	if err == nil || !strings.Contains(err.Error(), "read config") {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if err := s.Set("user.discord_name", "changed"); err == nil {
+		t.Fatal("Set() unexpectedly succeeded")
+	}
+	after, readErr := os.ReadFile(s.Path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(after) != content {
+		t.Fatalf("config was overwritten: %q", after)
+	}
+}
+
 func TestStoreGetSetUnsetAndJSON(t *testing.T) {
 	s := testStore(t)
 	if got, err := s.Get("mode.default"); err != nil || got != "llm" {
@@ -27,6 +74,12 @@ func TestStoreGetSetUnsetAndJSON(t *testing.T) {
 	}
 	if err := s.Set("user.discord_name", "testuser"); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.Set("llm.api_url", "http://127.0.0.1:9000/v1/chat/completions"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get("llm.api_url"); err != nil || got != "http://127.0.0.1:9000/v1/chat/completions" {
+		t.Fatalf("api_url = %q, %v", got, err)
 	}
 	if got, err := s.Get("user.discord_name"); err != nil || got != "testuser" {
 		t.Fatalf("Get = %q, %v", got, err)
@@ -67,6 +120,15 @@ func TestListAndUnknownKeys(t *testing.T) {
 	}
 	if err := s.Set("bad.key", "x"); err == nil {
 		t.Fatal("expected unknown-key error")
+	}
+	if _, err := s.Get("discord.channel_id"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Errorf("Get(discord.channel_id) error = %v", err)
+	}
+	if err := s.Set("discord.channel_id", "123"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Errorf("Set(discord.channel_id) error = %v", err)
+	}
+	if err := s.Unset("discord.channel_id"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
+		t.Errorf("Unset(discord.channel_id) error = %v", err)
 	}
 	for _, key := range []string{"bot.max_chunk_length", "bot.delay_seconds"} {
 		if _, err := s.Get(key); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {

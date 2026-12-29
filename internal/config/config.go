@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mahdi/DiffScribe/internal/llm"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
 )
 
 type Config struct {
@@ -22,10 +22,10 @@ type Config struct {
 		Provider string `json:"provider"`
 		Model    string `json:"model"`
 		LocalURL string `json:"local_url"`
+		APIURL   string `json:"api_url"`
 	} `json:"llm"`
 	Discord struct {
 		WebhookURL string `json:"webhook_url"`
-		ChannelID  string `json:"channel_id"`
 	} `json:"discord"`
 	User struct {
 		DiscordName string `json:"discord_name"`
@@ -43,7 +43,29 @@ func Defaults() Config {
 }
 
 func Keys() []string {
-	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "discord.webhook_url", "discord.channel_id", "user.discord_name"}
+	return []string{"mode.default", "output.default", "llm.provider", "llm.model", "llm.local_url", "llm.api_url", "discord.webhook_url", "user.discord_name"}
+}
+
+// KeysForConfig returns configuration keys relevant to the selected mode and
+// provider, in the same stable order used by Keys.
+func KeysForConfig(c Config) []string {
+	keys := []string{"mode.default"}
+	switch c.Mode.Default {
+	case "llm":
+		keys = append(keys, "output.default", "llm.provider", "llm.model")
+		switch c.LLM.Provider {
+		case "local":
+			keys = append(keys, "llm.local_url")
+		case "custom":
+			keys = append(keys, "llm.api_url")
+		}
+		if c.Output.Default == "discord" {
+			keys = append(keys, "discord.webhook_url", "user.discord_name")
+		}
+	case "bot":
+		keys = append(keys, "discord.webhook_url", "user.discord_name")
+	}
+	return keys
 }
 
 type Store struct{ Path string }
@@ -204,10 +226,10 @@ func get(c Config, k string) string {
 		return c.LLM.Model
 	case "llm.local_url":
 		return c.LLM.LocalURL
+	case "llm.api_url":
+		return c.LLM.APIURL
 	case "discord.webhook_url":
 		return c.Discord.WebhookURL
-	case "discord.channel_id":
-		return c.Discord.ChannelID
 	case "user.discord_name":
 		return c.User.DiscordName
 	default:
@@ -226,10 +248,10 @@ func assign(c *Config, k, v string) error {
 		c.LLM.Model = v
 	case "llm.local_url":
 		c.LLM.LocalURL = v
+	case "llm.api_url":
+		c.LLM.APIURL = v
 	case "discord.webhook_url":
 		c.Discord.WebhookURL = v
-	case "discord.channel_id":
-		c.Discord.ChannelID = v
 	case "user.discord_name":
 		c.User.DiscordName = v
 	default:

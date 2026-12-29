@@ -18,6 +18,8 @@ type Local struct {
 	Client         *http.Client
 }
 
+var _ Provider = (*Local)(nil)
+
 func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(l.BaseURL), "/")
 	if base == "" {
@@ -46,7 +48,7 @@ func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", networkError("Ollama", base, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
@@ -54,12 +56,12 @@ func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		const bodySnippetLength = 500
-		snippet := strings.TrimSpace(string(data))
-		if len(snippet) > bodySnippetLength {
-			snippet = snippet[:bodySnippetLength] + "..."
+		if resp.StatusCode == http.StatusNotFound {
+			if models := l.listModels(ctx); len(models) > 0 {
+				return "", &FormattedError{Title: "Model not found", Details: fmt.Sprintf("Local model %q was not found.", model), Action: fmt.Sprintf("Run 'ollama pull %s' or 'gmd config llm.model <model>'.", model), Models: models}
+			}
 		}
-		return "", fmt.Errorf("local LLM returned HTTP %d: %s", resp.StatusCode, snippet)
+		return "", providerHTTPError("Ollama", model, "", resp.StatusCode, data, resp.Header.Get("Retry-After"), nil)
 	}
 	var parsed struct {
 		Choices []struct {
@@ -82,4 +84,67 @@ func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 		return parsed.Message.Content, nil
 	}
 	return parsed.Response, nil
+}
+
+func (l *Local) listModels(ctx context.Context) []string {
+	base := strings.TrimRight(strings.TrimSpace(l.BaseURL), "/")
+	if base == "" {
+		base = "http://localhost:11434"
+	}
+	base = strings.TrimSuffix(base, "/v1")
+	client := l.Client
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	for _, path := range []string{"/v1/models", "/api/tags"} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+		if err != nil {
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		data, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			continue
+		}
+		var parsed struct {
+			Data []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"data"`
+			Models []struct {
+				Name  string `json:"name"`
+				Model string `json:"model"`
+			} `json:"models"`
+		}
+		if json.Unmarshal(data, &parsed) != nil {
+			continue
+		}
+		models := make([]string, 0, len(parsed.Data)+len(parsed.Models))
+		for _, item := range parsed.Data {
+			name := item.ID
+			if name == "" {
+				name = item.Name
+			}
+			if name != "" {
+				models = append(models, name)
+			}
+		}
+		for _, item := range parsed.Models {
+			name := item.Name
+			if name == "" {
+				name = item.Model
+			}
+			if name != "" {
+				models = append(models, name)
+			}
+		}
+		if len(models) > 0 {
+			return models
+		}
+	}
+	return nil
 }

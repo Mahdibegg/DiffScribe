@@ -2,6 +2,7 @@
 
 GO ?= go
 PREFIX ?= $(HOME)/.local
+VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
 
 test:
 	$(GO) test -v ./...
@@ -10,7 +11,7 @@ vet:
 	$(GO) vet ./...
 
 build:
-	$(GO) build -o gmd ./cmd/gmd
+	$(GO) build -ldflags "-X main.version=$(VERSION)" -o gmd ./cmd/gmd
 	$(GO) build -o gmd-bot ./cmd/gmd-bot
 
 man:

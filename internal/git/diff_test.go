@@ -32,6 +32,40 @@ func TestParseBinaryAndRename(t *testing.T) {
 	}
 }
 
+func TestParseQuotedFilenameAndDeletedFile(t *testing.T) {
+	quoted := "diff --git \"a/my file.go\" \"b/my file.go\"\n--- \"a/my file.go\"\n+++ \"b/my file.go\"\n@@ -1 +1 @@\n-old\n+new\n"
+	got, err := Parse(quoted)
+	if err != nil || len(got.Files) != 1 || got.Files[0] != "my file.go" {
+		t.Fatalf("quoted filename parse = %#v, %v", got, err)
+	}
+	deleted := "diff --git a/deleted.go b/deleted.go\n--- a/deleted.go\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n"
+	got, err = Parse(deleted)
+	if err != nil || len(got.Files) != 1 || got.Files[0] != "deleted.go" || got.Removed != 1 {
+		t.Fatalf("deleted file parse = %#v, %v", got, err)
+	}
+}
+
+func TestTruncateBoundary(t *testing.T) {
+	prefix := "diff --git a/a b/a\n+++ b/a\n"
+	for _, size := range []int{MaxDiffChars, MaxDiffChars + 1} {
+		raw := prefix + "+" + strings.Repeat("x", size-len([]rune(prefix))-1)
+		if size == MaxDiffChars+1 {
+			raw += "x"
+		}
+		got, err := Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size == MaxDiffChars {
+			if got.Body != raw || strings.HasSuffix(got.Body, truncatedMarker) {
+				t.Fatalf("exact-limit body unexpectedly truncated: %d", len([]rune(got.Body)))
+			}
+		} else if len([]rune(got.Body)) != MaxDiffChars || !strings.HasSuffix(got.Body, truncatedMarker) {
+			t.Fatalf("over-limit body = %d runes, suffix %v", len([]rune(got.Body)), strings.HasSuffix(got.Body, truncatedMarker))
+		}
+	}
+}
+
 func TestParseEmptyAndTruncation(t *testing.T) {
 	if _, err := Parse("\n"); !errors.Is(err, ErrNoChanges) {
 		t.Fatalf("Parse(empty) error = %v", err)
