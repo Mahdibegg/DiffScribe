@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -21,9 +22,12 @@ import (
 const idleFlush = 15 * time.Second
 
 type bot struct {
-	channel  string
-	analyze  llm.Analyzer
-	sessions *SessionManager
+	channel      string
+	providerName string
+	modelName    string
+	endpoint     string
+	analyze      llm.Analyzer
+	sessions     *SessionManager
 }
 
 func main() {
@@ -43,7 +47,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	b := &bot{channel: channelID, analyze: llm.Analyzer{Provider: provider}}
+	endpoint := ""
+	if cfg.LLM.Provider == "local" {
+		endpoint = cfg.LLM.LocalURL
+	} else if cfg.LLM.Provider == "custom" {
+		endpoint = cfg.LLM.APIURL
+	}
+	b := &bot{
+		channel: channelID, providerName: cfg.LLM.Provider, modelName: cfg.LLM.Model,
+		endpoint: safeEndpoint(endpoint), analyze: llm.Analyzer{Provider: provider},
+	}
 	session, err := discordgo.New("Bot " + token)
 	if err != nil {
 		log.Fatal(err)
@@ -53,6 +66,8 @@ func main() {
 	})
 	session.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent
 	session.AddHandler(b.onMessage)
+	session.AddHandler(b.onReady)
+	session.AddHandler(b.onInteraction)
 	if err := session.Open(); err != nil {
 		log.Fatal(err)
 	}
@@ -61,6 +76,58 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	<-stop
+}
+
+func (b *bot) onReady(s *discordgo.Session, _ *discordgo.Ready) {
+	if s.State == nil || s.State.User == nil {
+		log.Printf("register /model-config: Discord application user is unavailable")
+		return
+	}
+	_, err := s.ApplicationCommandCreate(s.State.User.ID, "", &discordgo.ApplicationCommand{
+		Name:        "model-config",
+		Description: "Show the active LLM provider and model configured for gmd-bot",
+	})
+	if err != nil {
+		log.Printf("register /model-config: %v", err)
+	}
+}
+
+func (b *bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if i == nil || i.Type != discordgo.InteractionApplicationCommand || i.ApplicationCommandData().Name != "model-config" {
+		return
+	}
+	response := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{Embeds: []*discordgo.MessageEmbed{
+			buildModelConfigEmbed(b.providerName, b.modelName, b.endpoint),
+		}},
+	}
+	if err := s.InteractionRespond(i.Interaction, response); err != nil {
+		log.Printf("respond to /model-config: %v", err)
+	}
+}
+
+func buildModelConfigEmbed(provider, model, endpoint string) *discordgo.MessageEmbed {
+	fields := []*discordgo.MessageEmbedField{
+		{Name: "Provider", Value: safe(provider, 256), Inline: true},
+		{Name: "Model", Value: safe(model, 256), Inline: true},
+	}
+	if strings.TrimSpace(endpoint) != "" && (provider == "local" || provider == "custom") {
+		fields = append(fields, &discordgo.MessageEmbedField{Name: "Endpoint", Value: safeEndpoint(endpoint), Inline: false})
+	}
+	return &discordgo.MessageEmbed{Title: "Active model configuration", Color: 0x3498db, Fields: fields}
+}
+
+func safeEndpoint(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "configured"
+	}
+	return safe(u.Scheme+"://"+u.Host, 1024)
 }
 
 func (b *bot) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {

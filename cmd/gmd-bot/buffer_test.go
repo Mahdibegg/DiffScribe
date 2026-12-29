@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,5 +106,40 @@ func TestSessionManagerIgnoresNonProtocolAndEmbedContent(t *testing.T) {
 	case got := <-flushed:
 		t.Fatalf("unexpected flush: %q", got)
 	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+func TestBuildModelConfigEmbedShowsConfigurationWithoutSecrets(t *testing.T) {
+	embed := buildModelConfigEmbed("custom", "gpt-compatible", "https://alice:password@llm.example.test/v1?api_key=secret#token")
+	if embed.Title == "" {
+		t.Fatal("embed title is empty")
+	}
+	want := map[string]string{
+		"Provider": "custom",
+		"Model":    "gpt-compatible",
+		"Endpoint": "https://llm.example.test",
+	}
+	for _, field := range embed.Fields {
+		if expected, ok := want[field.Name]; ok {
+			if field.Value != expected {
+				t.Errorf("%s = %q, want %q", field.Name, field.Value, expected)
+			}
+			delete(want, field.Name)
+		}
+		if strings.Contains(field.Value, "alice") || strings.Contains(field.Value, "password") || strings.Contains(field.Value, "secret") || strings.Contains(field.Value, "token") {
+			t.Errorf("%s leaked endpoint credentials: %q", field.Name, field.Value)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing fields: %#v", want)
+	}
+}
+
+func TestBuildModelConfigEmbedOmitsEndpointForHostedProvider(t *testing.T) {
+	embed := buildModelConfigEmbed("openai", "gpt-example", "https://api.example.test/v1")
+	for _, field := range embed.Fields {
+		if field.Name == "Endpoint" {
+			t.Fatal("hosted provider endpoint should not be shown")
+		}
 	}
 }
