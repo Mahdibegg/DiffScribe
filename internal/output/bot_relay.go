@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mahdi/DiffScribe/internal/llm"
 )
 
 const EndOfDiffMarker = "<<<GMD_END_OF_DIFF:"
@@ -112,7 +114,7 @@ func (b BotRelay) verifyBotAlive(ctx context.Context, c *http.Client, sessionID 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.Do(req)
 	if err != nil {
-		return fmt.Errorf("send gmd-bot ping: %w", err)
+		return &llm.FormattedError{Title: "gmd-bot is not responding", Details: "The bot handshake could not reach the configured Discord channel.", Action: "Start gmd-bot or use '--output discord' with a webhook."}
 	}
 	data, readErr := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -120,7 +122,7 @@ func (b BotRelay) verifyBotAlive(ctx context.Context, c *http.Client, sessionID 
 		return fmt.Errorf("read gmd-bot ping response: %w", readErr)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("gmd-bot ping webhook returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return &llm.FormattedError{Title: fmt.Sprintf("Discord webhook failed (HTTP %d)", resp.StatusCode), Details: llm.ExtractProviderErrorMessage(data), Action: "Check the Discord webhook configuration and retry."}
 	}
 	var message struct {
 		ID string `json:"id"`
@@ -157,10 +159,10 @@ func (b BotRelay) verifyBotAlive(ctx context.Context, c *http.Client, sessionID 
 	}
 	if getResp.StatusCode >= 200 && getResp.StatusCode < 300 {
 		b.cleanupPing(ctx, c, baseURL.String(), message.ID)
-		return fmt.Errorf("gmd-bot is not responding in the target channel; ensure gmd-bot is running")
+		return &llm.FormattedError{Title: "gmd-bot is not responding", Details: "The bot handshake was not received in the target channel.", Action: "Start gmd-bot or use '--output discord' with a webhook."}
 	}
 	b.cleanupPing(ctx, c, baseURL.String(), message.ID)
-	return fmt.Errorf("check gmd-bot ping returned HTTP %d: %s", getResp.StatusCode, strings.TrimSpace(string(getData)))
+	return &llm.FormattedError{Title: fmt.Sprintf("Discord webhook failed (HTTP %d)", getResp.StatusCode), Details: llm.ExtractProviderErrorMessage(getData), Action: "Check the Discord webhook configuration and retry."}
 }
 
 func (b BotRelay) cleanupPing(ctx context.Context, c *http.Client, baseURL, messageID string) {
@@ -209,7 +211,7 @@ func (b BotRelay) sendChunk(ctx context.Context, c *http.Client, s string) error
 			return nil
 		}
 		if resp.StatusCode != 429 {
-			return fmt.Errorf("bot webhook returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+			return &llm.FormattedError{Title: fmt.Sprintf("Discord webhook failed (HTTP %d)", resp.StatusCode), Details: llm.ExtractProviderErrorMessage(data), Action: "Check the Discord webhook configuration and retry."}
 		}
 		var rate struct {
 			RetryAfter float64 `json:"retry_after"`

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ func (p *OpenAICompat) Complete(ctx context.Context, prompt string) (string, err
 		key = os.Getenv(p.APIKeyEnv)
 	}
 	if key == "" {
-		return "", fmt.Errorf("%s API key is required (set %s)", p.providerName(), p.APIKeyEnv)
+		return "", &FormattedError{Title: "Authentication failed", Details: p.providerName() + " API key is required.", Action: "Set the " + p.APIKeyEnv + " environment variable."}
 	}
 	endpoint := p.Endpoint
 	if endpoint == "" {
@@ -54,7 +55,7 @@ func (p *OpenAICompat) Complete(ctx context.Context, prompt string) (string, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", networkError(p.providerName(), endpoint, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
@@ -62,11 +63,12 @@ func (p *OpenAICompat) Complete(ctx context.Context, prompt string) (string, err
 		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		message := strings.TrimSpace(string(data))
-		if resp.StatusCode == http.StatusNotFound || strings.Contains(strings.ToLower(message), "model") && strings.Contains(strings.ToLower(message), "not found") {
-			return "", fmt.Errorf("%s model %q was not found. Configure it with `gmd config llm.model %s` or pass `--model %s`", p.providerName(), model, model, model)
+		var models []string
+		message := strings.ToLower(ExtractProviderErrorMessage(data))
+		if resp.StatusCode == http.StatusNotFound || strings.Contains(message, "model_not_found") || strings.Contains(message, "model not found") {
+			models = p.listModels(ctx, endpoint, key)
 		}
-		return "", fmt.Errorf("%s API returned HTTP %d: %s", p.providerName(), resp.StatusCode, message)
+		return "", providerHTTPError(p.providerName(), model, p.APIKeyEnv, resp.StatusCode, data, resp.Header.Get("Retry-After"), models)
 	}
 	var parsed struct {
 		Choices []struct {
@@ -82,6 +84,54 @@ func (p *OpenAICompat) Complete(ctx context.Context, prompt string) (string, err
 		return "", ErrEmptyResponse
 	}
 	return parsed.Choices[0].Message.Content, nil
+}
+
+func (p *OpenAICompat) listModels(ctx context.Context, endpoint, key string) []string {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return nil
+	}
+	path := strings.TrimRight(parsed.Path, "/")
+	if strings.HasSuffix(path, "/chat/completions") {
+		path = strings.TrimSuffix(path, "/chat/completions")
+	}
+	parsed.Path = strings.TrimRight(path, "/") + "/models"
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	client := p.Client
+	if client == nil {
+		client = &http.Client{Timeout: 3 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil
+	}
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload) != nil {
+		return nil
+	}
+	models := make([]string, 0, len(payload.Data))
+	for _, item := range payload.Data {
+		if item.ID != "" {
+			models = append(models, item.ID)
+		}
+	}
+	return models
 }
 
 func (p *OpenAICompat) providerName() string {

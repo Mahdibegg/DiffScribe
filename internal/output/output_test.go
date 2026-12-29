@@ -176,7 +176,7 @@ func TestDiscordErrorIncludesResponseSnippet(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader("invalid embed title")), Header: make(http.Header)}, nil
 	})}
 	err := (Discord{WebhookURL: "http://mock", Client: client}).Send(context.Background(), llm.Result{Commit: "Fix: issue", Summary: "Fixes it"})
-	if err == nil || !strings.Contains(err.Error(), "HTTP 400: invalid embed title") {
+	if err == nil || !strings.Contains(err.Error(), "HTTP 400") || !strings.Contains(err.Error(), "invalid embed title") {
 		t.Fatalf("error = %v", err)
 	}
 }

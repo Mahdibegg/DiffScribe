@@ -63,7 +63,7 @@ func TestAnalyzerNormalizesNestedCommitObject(t *testing.T) {
 	a := Analyzer{Provider: providerFunc(func(context.Context, string) (string, error) {
 		return `{"commit":{"type":"feat","scope":"parser","subject":"support nested output","bullets":["decode object fields","keep summary"]},"summary":"Handles structured model output."}`, nil
 	})}
-	r, err := a.Analyze(context.Background(), gitdiff.Diff{})
+	r, err := a.Analyze(context.Background(), gitdiff.Diff{Body: "diff"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestOpenAICompat404SuggestsModelConfiguration(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)}, nil
 	})}
 	_, err := (&OpenAICompat{Name: "Test", APIKey: "key", Model: "missing", Endpoint: "http://mock", Client: client}).Complete(context.Background(), "prompt")
-	if err == nil || !strings.Contains(err.Error(), "gmd config llm.model missing") || !strings.Contains(err.Error(), "--model missing") {
+	if err == nil || !strings.Contains(err.Error(), "gmd config llm.model <model>") || !strings.Contains(err.Error(), "--model <model>") {
 		t.Fatalf("error = %v", err)
 	}
 }

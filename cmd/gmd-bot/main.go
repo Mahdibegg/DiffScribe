@@ -85,12 +85,12 @@ func acceptWebhookMessage(s *discordgo.Session, m *discordgo.MessageCreate, chan
 func (b *bot) finalize(s *discordgo.Session, channelID, sender, rawDiff string) {
 	diff, err := gitdiff.Parse(rawDiff)
 	if err != nil {
-		_, _ = s.ChannelMessageSend(channelID, "Diff analysis failed: "+err.Error())
+		postAnalysisError(s, channelID, err)
 		return
 	}
 	result, err := b.analyze.Analyze(context.Background(), diff)
 	if err != nil {
-		_, _ = s.ChannelMessageSend(channelID, "Diff analysis failed: "+err.Error())
+		postAnalysisError(s, channelID, err)
 		return
 	}
 	embed := &discordgo.MessageEmbed{
@@ -108,6 +108,14 @@ func (b *bot) finalize(s *discordgo.Session, channelID, sender, rawDiff string) 
 	embed.Footer = &discordgo.MessageEmbedFooter{Text: "Requested by " + sender}
 	if _, err := s.ChannelMessageSendEmbed(channelID, embed); err != nil {
 		log.Printf("send analysis result: %v", err)
+	}
+}
+
+func postAnalysisError(s *discordgo.Session, channelID string, err error) {
+	title, description := llm.FormatDiscordError(err)
+	embed := &discordgo.MessageEmbed{Title: title, Description: description, Color: 0xED4245}
+	if _, sendErr := s.ChannelMessageSendEmbed(channelID, embed); sendErr != nil {
+		log.Printf("send analysis error: %v", sendErr)
 	}
 }
 

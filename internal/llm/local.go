@@ -48,7 +48,7 @@ func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", networkError("Ollama", base, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
@@ -56,17 +56,12 @@ func (l *Local) Complete(ctx context.Context, prompt string) (string, error) {
 		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		const bodySnippetLength = 500
-		snippet := strings.TrimSpace(string(data))
 		if resp.StatusCode == http.StatusNotFound {
 			if models := l.listModels(ctx); len(models) > 0 {
-				return "", fmt.Errorf("local model %q not found at %s (installed: %s). Run 'ollama pull %s' or 'gmd config llm.model <model>'", model, strings.TrimRight(strings.TrimSpace(l.BaseURL), "/"), strings.Join(models, ", "), model)
+				return "", &FormattedError{Title: "Model not found", Details: fmt.Sprintf("Local model %q was not found.", model), Action: fmt.Sprintf("Run 'ollama pull %s' or 'gmd config llm.model <model>'.", model), Models: models}
 			}
 		}
-		if len(snippet) > bodySnippetLength {
-			snippet = snippet[:bodySnippetLength] + "..."
-		}
-		return "", fmt.Errorf("local LLM returned HTTP %d: %s", resp.StatusCode, snippet)
+		return "", providerHTTPError("Ollama", model, "", resp.StatusCode, data, resp.Header.Get("Retry-After"), nil)
 	}
 	var parsed struct {
 		Choices []struct {

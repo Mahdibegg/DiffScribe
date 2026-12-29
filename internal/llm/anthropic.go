@@ -22,7 +22,7 @@ var _ Provider = (*Anthropic)(nil)
 
 func (p *Anthropic) Complete(ctx context.Context, prompt string) (string, error) {
 	if strings.TrimSpace(p.APIKey) == "" {
-		return "", fmt.Errorf("ANTHROPIC_API_KEY is required")
+		return "", &FormattedError{Title: "Authentication failed", Details: "Anthropic API key is required.", Action: "Set the ANTHROPIC_API_KEY environment variable."}
 	}
 	endpoint := p.Endpoint
 	if endpoint == "" {
@@ -48,7 +48,7 @@ func (p *Anthropic) Complete(ctx context.Context, prompt string) (string, error)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", networkError("Anthropic", endpoint, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
@@ -56,7 +56,11 @@ func (p *Anthropic) Complete(ctx context.Context, prompt string) (string, error)
 		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("Anthropic API returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		message := ExtractProviderErrorMessage(data)
+		if resp.StatusCode == http.StatusNotFound || strings.Contains(strings.ToLower(message), "model") {
+			return "", &FormattedError{Title: "Model not found", Details: message, Action: "Choose a supported model whose name starts with 'claude-' and update llm.model."}
+		}
+		return "", providerHTTPError("Anthropic", p.Model, "ANTHROPIC_API_KEY", resp.StatusCode, data, resp.Header.Get("Retry-After"), nil)
 	}
 	var parsed struct {
 		Content []struct {

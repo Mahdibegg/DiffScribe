@@ -64,11 +64,7 @@ func (d Discord) Send(ctx context.Context, r llm.Result) error {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1200))
-		snippet := truncateRunes(strings.TrimSpace(string(body)), 300)
-		if snippet != "" {
-			return fmt.Errorf("Discord webhook returned HTTP %d: %s", resp.StatusCode, snippet)
-		}
-		return fmt.Errorf("Discord webhook returned HTTP %d", resp.StatusCode)
+		return &llm.FormattedError{Title: fmt.Sprintf("Discord webhook failed (HTTP %d)", resp.StatusCode), Details: llm.ExtractProviderErrorMessage(body), Action: "Check the Discord webhook configuration and retry."}
 	}
 	return nil
 }
