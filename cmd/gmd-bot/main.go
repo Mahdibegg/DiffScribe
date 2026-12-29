@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
-	"github.com/mahdi/DiffScribe/internal/config"
-	gitdiff "github.com/mahdi/DiffScribe/internal/git"
-	"github.com/mahdi/DiffScribe/internal/llm"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/config"
+	gitdiff "github.com/Mahdibegg/go-mode-diffsum/internal/git"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
 )
 
 const idleFlush = 15 * time.Second

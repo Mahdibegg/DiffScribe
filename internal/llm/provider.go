@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	gitdiff "github.com/mahdi/DiffScribe/internal/git"
+	gitdiff "github.com/Mahdibegg/go-mode-diffsum/internal/git"
 )
 
 var ErrEmptyResponse = errors.New("LLM returned an empty response")

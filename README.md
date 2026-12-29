@@ -1,6 +1,6 @@
-# DiffScribe (`gmd`)
+# go-mode-diffsum (`gmd`)
 
-DiffScribe is a fast, pure-Go CLI (`gmd`) and optional Discord bot (`gmd-bot`) that turns Git diffs into clean **Conventional Commit** messages and human-readable summaries—using a local LLM (Ollama), cloud APIs (OpenAI, Anthropic, OpenRouter, or any OpenAI-compatible endpoint like Groq), or an AI coding agent's own model.
+go-mode-diffsum is a fast, pure-Go CLI (`gmd`) and optional Discord bot (`gmd-bot`) that turns Git diffs into clean **Conventional Commit** messages and human-readable summaries—using a local LLM (Ollama), cloud APIs (OpenAI, Anthropic, OpenRouter, or any OpenAI-compatible endpoint like Groq), or an AI coding agent's own model.
 
 > **Placeholder Guide:** Anywhere you see `<UPPERCASE_TEXT>` in a command below, replace the entire placeholder (including `<` and `>`) with your own value.
 
@@ -20,19 +20,19 @@ DiffScribe is a fast, pure-Go CLI (`gmd`) and optional Discord bot (`gmd-bot`) t
 ## 1. Installation
 
 ### Option A: Prebuilt Binary (No Go Required)
-Download the archive for your OS/architecture from the [GitHub Releases](https://github.com/Mahdibegg/DiffScribe/releases) page, extract `gmd` (or `gmd.exe`), and place it somewhere on your `PATH`.
+Download the archive for your OS/architecture from the [GitHub Releases](https://github.com/Mahdibegg/go-mode-diffsum/releases) page, extract `gmd` (or `gmd.exe`), and place it somewhere on your `PATH`.
 
 ### Option B: Install with Go (Go 1.22+)
 ```bash
-go install [github.com/Mahdibegg/DiffScribe/cmd/gmd@latest](https://github.com/Mahdibegg/DiffScribe/cmd/gmd@latest)
+go install [github.com/Mahdibegg/go-mode-diffsum/cmd/gmd@latest](https://github.com/Mahdibegg/go-mode-diffsum/cmd/gmd@latest)
 ```
 
 ### Option C: Build from Source
 
 **Linux / macOS:**
 ```bash
-git clone [https://github.com/Mahdibegg/DiffScribe.git](https://github.com/Mahdibegg/DiffScribe.git)
-cd DiffScribe
+git clone [https://github.com/Mahdibegg/go-mode-diffsum.git](https://github.com/Mahdibegg/go-mode-diffsum.git)
+cd go-mode-diffsum
 make build
 # Optional: install gmd to your PATH
 make install
@@ -40,8 +40,8 @@ make install
 
 **Windows (PowerShell):**
 ```powershell
-git clone [https://github.com/Mahdibegg/DiffScribe.git](https://github.com/Mahdibegg/DiffScribe.git)
-cd DiffScribe
+git clone [https://github.com/Mahdibegg/go-mode-diffsum.git](https://github.com/Mahdibegg/go-mode-diffsum.git)
+cd go-mode-diffsum
 go build -o gmd.exe ./cmd/gmd
 ```
 
@@ -203,7 +203,7 @@ gmd config --list --bot
 
 ### Step 3: Create a `.env` File
 
-In the `DiffScribe` directory on your host machine, create a `.env` file (never commit this file):
+In the `go-mode-diffsum` directory on your host machine, create a `.env` file (never commit this file):
 
 ```env
 DISCORD_TOKEN=<YOUR_DISCORD_BOT_TOKEN>
@@ -397,7 +397,7 @@ gmd config --unset <KEY>         # Reset a key back to its default
 
 ## 6. AI Coding Agent Skill
 
-DiffScribe ships a portable Agent Skill in `skill/gmd/SKILL.md` compatible with **Codex**, **Claude Code**, and **Cursor**. It supports two workflows:
+go-mode-diffsum ships a portable Agent Skill in `skill/gmd/SKILL.md` compatible with **Codex**, **Claude Code**, and **Cursor**. It supports two workflows:
 
 1. **Delegated Mode (`gmd --staged --json`):** Uses your configured Ollama or cloud LLM provider.
 2. **Host-Agent Mode (`gmd --staged --diff-only --json`):** Runs completely offline with zero API keys or Ollama—`gmd` computes exact `+A/-R` stats, changed files, and commit rules, and the AI coding agent drafts the commit using its own model.

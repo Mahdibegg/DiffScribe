@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mahdi/DiffScribe/internal/llm"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
 )
 
 const EndOfDiffMarker = "<<<GMD_END_OF_DIFF:"

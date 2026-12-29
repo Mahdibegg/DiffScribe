@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	gitdiff "github.com/mahdi/DiffScribe/internal/git"
-	"github.com/mahdi/DiffScribe/internal/llm"
+	gitdiff "github.com/Mahdibegg/go-mode-diffsum/internal/git"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
 )
 
 type Stats struct {

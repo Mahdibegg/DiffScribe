@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mahdi/DiffScribe/internal/config"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/config"
 )
 
 func runConfigCLI(t *testing.T, args ...string) (string, error) {

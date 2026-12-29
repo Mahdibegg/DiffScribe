@@ -3,7 +3,7 @@ package llm
 import (
 	"encoding/json"
 
-	gitdiff "github.com/mahdi/DiffScribe/internal/git"
+	gitdiff "github.com/Mahdibegg/go-mode-diffsum/internal/git"
 )
 
 // BuildPrompt gives the model all information needed to produce a commit and

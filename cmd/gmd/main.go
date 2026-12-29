@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mahdi/DiffScribe/internal/llm"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
 )
 
 func main() {

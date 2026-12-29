@@ -8,11 +8,11 @@ import (
 	"io"
 	"strings"
 
-	"github.com/mahdi/DiffScribe/internal/config"
-	gitdiff "github.com/mahdi/DiffScribe/internal/git"
-	"github.com/mahdi/DiffScribe/internal/hardware"
-	"github.com/mahdi/DiffScribe/internal/llm"
-	"github.com/mahdi/DiffScribe/internal/output"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/config"
+	gitdiff "github.com/Mahdibegg/go-mode-diffsum/internal/git"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/hardware"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/output"
 	"github.com/spf13/cobra"
 )
 

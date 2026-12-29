@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/mahdi/DiffScribe/internal/llm"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
 	"github.com/spf13/cobra"
 )
 

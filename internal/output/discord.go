@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mahdi/DiffScribe/internal/llm"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
 )
 
 type Discord struct {

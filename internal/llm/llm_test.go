@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	gitdiff "github.com/mahdi/DiffScribe/internal/git"
+	gitdiff "github.com/Mahdibegg/go-mode-diffsum/internal/git"
 )
 
 func TestParseAndFormat(t *testing.T) {

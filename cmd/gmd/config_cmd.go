@@ -5,7 +5,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/mahdi/DiffScribe/internal/config"
+	"github.com/Mahdibegg/go-mode-diffsum/internal/config"
 	"github.com/spf13/cobra"
 )
 
