@@ -187,6 +187,70 @@ func FormatCommit(commit string) string {
 	return first + "\n\n" + strings.Join(bullets, "\n")
 }
 
+// EnsureScope adds a scope to an unscoped Conventional Commit header, inferring
+// it from the changed files. Existing scopes and non-Conventional headers are
+// left unchanged.
+func EnsureScope(commit string, files []string) string {
+	lines := strings.SplitN(strings.ReplaceAll(strings.TrimSpace(commit), "\r\n", "\n"), "\n", 2)
+	if len(lines) == 0 {
+		return commit
+	}
+	header := strings.TrimSpace(lines[0])
+	colon := strings.Index(header, ":")
+	if colon < 0 {
+		return commit
+	}
+	prefix := strings.TrimSpace(header[:colon])
+	if prefix == "" || strings.ContainsAny(prefix, "() \t") {
+		return commit
+	}
+	for _, r := range prefix {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+			return commit
+		}
+	}
+	scope := inferScope(files)
+	header = strings.ToLower(prefix) + "(" + scope + "):" + header[colon+1:]
+	if len(lines) == 1 {
+		return header
+	}
+	return header + "\n" + lines[1]
+}
+
+func inferScope(files []string) string {
+	scopes := make(map[string]struct{})
+	for _, file := range files {
+		file = strings.Trim(strings.ReplaceAll(file, "\\", "/"), "/")
+		if file == "" {
+			continue
+		}
+		parts := strings.Split(file, "/")
+		scope := parts[0]
+		if len(parts) > 1 && (parts[0] == "cmd" || parts[0] == "internal") {
+			scope = parts[1]
+			if parts[0] == "cmd" && scope == "gmd" {
+				scope = "cli"
+			} else if parts[0] == "cmd" && strings.HasPrefix(scope, "gmd-") {
+				scope = strings.TrimPrefix(scope, "gmd-")
+			}
+		}
+		if len(parts) == 1 {
+			scope = "core"
+		}
+		scope = strings.ToLower(scope)
+		if scope != "" {
+			scopes[scope] = struct{}{}
+		}
+	}
+	if len(scopes) != 1 {
+		return "core"
+	}
+	for scope := range scopes {
+		return scope
+	}
+	return "core"
+}
+
 func cleanSubject(s string) string {
 	s = strings.TrimSpace(strings.TrimRight(s, ".!? "))
 	return capitalize(s)

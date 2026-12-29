@@ -54,8 +54,27 @@ func TestAnalyzerOverridesStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Added != 2 || r.Removed != 3 || len(r.Files) != 1 || r.Commit != "fix: Repair bug" {
+	if r.Added != 2 || r.Removed != 3 || len(r.Files) != 1 || r.Commit != "fix(core): Repair bug" {
 		t.Fatalf("result: %#v", r)
+	}
+}
+
+func TestEnsureScope(t *testing.T) {
+	tests := []struct {
+		name, commit, want string
+		files              []string
+	}{
+		{"keeps model scope", "fix(api): Repair route", "fix(api): Repair route", []string{"cmd/gmd-bot/main.go"}},
+		{"infers bot", "fix: Repair route", "fix(bot): Repair route", []string{"cmd/gmd-bot/main.go"}},
+		{"infers internal package", "feat: Add parser", "feat(llm): Add parser", []string{"internal/llm/format.go"}},
+		{"ambiguous files use core", "chore: Update files", "chore(core): Update files", []string{"cmd/gmd/root.go", "internal/llm/provider.go"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EnsureScope(tc.commit, tc.files); got != tc.want {
+				t.Errorf("EnsureScope() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -191,7 +210,7 @@ func TestLocalParsesPrefixedJSONResponse(t *testing.T) {
 
 func TestBuildPromptRules(t *testing.T) {
 	p := BuildPrompt(gitdiff.Diff{Body: "diff", Added: 1})
-	for _, part := range []string{"feat > fix > refactor > docs > chore", "at most 5 imperative", "conversational summary"} {
+	for _, part := range []string{"type(scope): Subject", "lowercase", "primary changed package, module, or directory", "feat > fix > refactor > docs > chore", "at most 5 imperative", "conversational summary"} {
 		if !strings.Contains(p, part) {
 			t.Errorf("prompt missing %q", part)
 		}

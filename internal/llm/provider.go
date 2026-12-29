@@ -47,6 +47,7 @@ func (a Analyzer) Analyze(ctx context.Context, diff gitdiff.Diff) (Result, error
 	if err != nil {
 		return Result{}, invalidResponseError()
 	}
+	out.Commit = EnsureScope(out.Commit, diff.Files)
 	out.Added, out.Removed, out.Files = diff.Added, diff.Removed, append([]string(nil), diff.Files...)
 	return out, nil
 }
