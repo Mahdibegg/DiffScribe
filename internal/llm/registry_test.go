@@ -15,6 +15,9 @@ func TestSupportedProviders(t *testing.T) {
 
 func TestValidateProvider(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("GMD_API_KEY", "")
 	if got := ValidateProvider(ProviderConfig{Provider: "local", Model: "None"}); got == "" {
 		t.Fatal("local without model should warn")
 	}
@@ -27,6 +30,20 @@ func TestValidateProvider(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test")
 	if got := ValidateProvider(ProviderConfig{Provider: "openai"}); got != "" {
 		t.Fatalf("valid openai config warning = %q", got)
+	}
+	if got := ValidateProvider(ProviderConfig{Provider: "openrouter", Model: "model"}); got == "" {
+		t.Fatal("openrouter without API key should warn")
+	}
+	t.Setenv("OPENROUTER_API_KEY", "test")
+	if got := ValidateProvider(ProviderConfig{Provider: "openrouter", Model: "model"}); got != "" {
+		t.Fatalf("valid openrouter config warning = %q", got)
+	}
+	if got := ValidateProvider(ProviderConfig{Provider: "anthropic"}); got == "" {
+		t.Fatal("anthropic without API key should warn")
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "test")
+	if got := ValidateProvider(ProviderConfig{Provider: "anthropic"}); got != "" {
+		t.Fatalf("valid anthropic config warning = %q", got)
 	}
 	if got := ValidateProvider(ProviderConfig{Provider: "custom", Model: "m", APIURL: "https://example.invalid/v1/chat/completions"}); got == "" {
 		t.Fatal("custom without key should warn")
