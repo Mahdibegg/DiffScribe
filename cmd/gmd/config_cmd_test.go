@@ -89,6 +89,68 @@ func TestConfigListAllAndShowSecrets(t *testing.T) {
 	}
 }
 
+func TestConfigListBotProviderSettingsAndEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		json   string
+		setEnv string
+		want   []string
+		omit   []string
+	}{
+		{
+			name:   "local",
+			json:   `{"llm":{"provider":"local","model":"llama","local_url":"http://bot-llm"},"mode":{"default":"bot"},"discord":{"webhook_url":"config-secret"}}`,
+			setEnv: "DISCORD_TOKEN",
+			want:   []string{"llm.provider=local", "llm.model=llama", "llm.local_url=http://bot-llm", "env: DISCORD_TOKEN (set)", "env: DISCORD_CHANNEL_ID (missing)"},
+			omit:   []string{"llm.api_url", "discord.webhook_url", "mode.default", "config-secret"},
+		},
+		{
+			name:   "anthropic",
+			json:   `{"llm":{"provider":"anthropic","model":"claude"}}`,
+			setEnv: "ANTHROPIC_API_KEY",
+			want:   []string{"llm.provider=anthropic", "llm.model=claude", "env: ANTHROPIC_API_KEY (set)"},
+			omit:   []string{"llm.local_url", "llm.api_url", "env: OPENAI_API_KEY"},
+		},
+		{
+			name: "custom",
+			json: `{"llm":{"provider":"custom","model":"compat","api_url":"https://llm.invalid/v1"}}`,
+			want: []string{"llm.provider=custom", "llm.model=compat", "llm.api_url=https://llm.invalid/v1", "env: GMD_API_KEY (missing)"},
+			omit: []string{"llm.local_url"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, key := range []string{"DISCORD_TOKEN", "DISCORD_CHANNEL_ID", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GMD_API_KEY"} {
+				t.Setenv(key, "")
+			}
+			if tc.setEnv != "" {
+				t.Setenv(tc.setEnv, "env-secret-value")
+			}
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(tc.json), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GMD_CONFIG_PATH", path)
+			got, err := runConfigCLI(t, "--list", "--bot")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("bot list %q missing %q", got, want)
+				}
+			}
+			for _, omit := range tc.omit {
+				if strings.Contains(got, omit) {
+					t.Errorf("bot list %q unexpectedly contains %q", got, omit)
+				}
+			}
+			if strings.Contains(got, "env-secret-value") {
+				t.Fatalf("environment secret exposed: %q", got)
+			}
+		})
+	}
+}
+
 func TestConfigGetSetUnsetAndInvalidFlagCombinations(t *testing.T) {
 	t.Setenv("GMD_CONFIG_PATH", filepath.Join(t.TempDir(), "config.json"))
 	if _, err := runConfigCLI(t, "discord.channel_id"); err == nil || !strings.Contains(err.Error(), "unknown configuration key") {
@@ -111,7 +173,7 @@ func TestConfigGetSetUnsetAndInvalidFlagCombinations(t *testing.T) {
 	if err != nil || strings.TrimSpace(got) != "" {
 		t.Fatalf("unset value = %q, %v", got, err)
 	}
-	for _, args := range [][]string{{"--list", "user.discord_name"}, {"--list", "--unset", "user.discord_name"}, {"--all"}, {"--show-secrets"}, {"--list", "--all", "--show-secrets", "user.discord_name"}} {
+	for _, args := range [][]string{{"--list", "user.discord_name"}, {"--list", "--unset", "user.discord_name"}, {"--all"}, {"--show-secrets"}, {"--list", "--all", "--show-secrets", "user.discord_name"}, {"--bot"}, {"--list", "--bot", "--all"}, {"--list", "--bot", "--unset", "user.discord_name"}, {"--list", "--bot", "user.discord_name"}} {
 		if _, err := runConfigCLI(t, args...); err == nil {
 			t.Errorf("config %v unexpectedly succeeded", args)
 		}
