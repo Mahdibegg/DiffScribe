@@ -6,6 +6,8 @@ compatibility: Requires git and the gmd binary on PATH.
 
 # Generate a commit proposal with gmd
 
+Project and installation details: [go-mode-diffsum](https://github.com/Mahdibegg/go-mode-diffsum).
+
 Use this skill when the user asks for a commit message, a summary of Git changes, or help preparing a commit.
 
 1. Run `git status --short` to understand which files are changed and whether changes are staged.

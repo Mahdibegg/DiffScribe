@@ -16,6 +16,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var version = "dev"
+
 var errConfigWarning = errors.New("configuration warning")
 
 const (
@@ -71,6 +73,7 @@ func NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "gmd",
 		Short:         "Generate structured Git commit messages",
+		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -137,6 +140,7 @@ func NewRootCommand() *cobra.Command {
 			return runLLMMode(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), plan, diff, flags.jsonOutput, flags.commitOnly, flags.summaryOnly)
 		},
 	}
+	root.InitDefaultVersionFlag()
 	root.Flags().BoolVar(&flags.staged, "staged", false, "Analyze staged changes")
 	root.Flags().BoolVar(&flags.stdin, "stdin", false, "Read a unified diff from stdin")
 	root.Flags().StringVar(&flags.ref, "ref", "", "Analyze changes from a Git ref or ref range")

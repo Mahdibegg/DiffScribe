@@ -2,6 +2,8 @@
 
 `skill/gmd` packages instructions for agents that can run the `gmd` CLI. The skill uses the CLI as its only interface to diff collection and configured-model generation. It does not depend on gmd internals or require a provider key when the host-model path is used.
 
+Source repository: [github.com/Mahdibegg/go-mode-diffsum](https://github.com/Mahdibegg/go-mode-diffsum).
+
 ## Install
 
 From the repository root, symlink or copy the `skill/gmd` directory into the skill directory used by your agent.

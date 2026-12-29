@@ -24,14 +24,14 @@ Download the archive for your OS/architecture from the [GitHub Releases](https:/
 
 ### Option B: Install with Go (Go 1.22+)
 ```bash
-go install [github.com/Mahdibegg/go-mode-diffsum/cmd/gmd@latest](https://github.com/Mahdibegg/go-mode-diffsum/cmd/gmd@latest)
+go install github.com/Mahdibegg/go-mode-diffsum/cmd/gmd@latest
 ```
 
 ### Option C: Build from Source
 
 **Linux / macOS:**
 ```bash
-git clone [https://github.com/Mahdibegg/go-mode-diffsum.git](https://github.com/Mahdibegg/go-mode-diffsum.git)
+git clone https://github.com/Mahdibegg/go-mode-diffsum.git
 cd go-mode-diffsum
 make build
 # Optional: install gmd to your PATH
@@ -40,7 +40,7 @@ make install
 
 **Windows (PowerShell):**
 ```powershell
-git clone [https://github.com/Mahdibegg/go-mode-diffsum.git](https://github.com/Mahdibegg/go-mode-diffsum.git)
+git clone https://github.com/Mahdibegg/go-mode-diffsum.git
 cd go-mode-diffsum
 go build -o gmd.exe ./cmd/gmd
 ```
@@ -119,7 +119,7 @@ By default, `gmd` uses `llm.provider = local` and `llm.model = None`. Pick **one
 
    # Custom OpenAI-compatible API (example: Groq)
    gmd config llm.provider custom
-   gmd config llm.api_url "<YOUR_CHAT_COMPLETIONS_URL>"  # e.g. [https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)
+   gmd config llm.api_url "<YOUR_CHAT_COMPLETIONS_URL>"  # e.g. https://api.groq.com/openai/v1/chat/completions
    gmd config llm.model "<CUSTOM_MODEL_NAME>"            # e.g. llama-3.3-70b-versatile
    ```
 
