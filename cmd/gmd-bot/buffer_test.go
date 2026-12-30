@@ -81,6 +81,54 @@ func TestSessionManagerIdleFlush(t *testing.T) {
 	}
 }
 
+func TestSessionManagerRejectsNewSessionAtLimit(t *testing.T) {
+	type flushed struct{ sender, diff string }
+	flushedSessions := make(chan flushed, 2)
+	m := NewSessionManager(time.Hour, func(_, sender, diff string) {
+		flushedSessions <- flushed{sender: sender, diff: diff}
+	})
+	m.maxSessions = 1
+
+	m.Handle("channel", "<<<GMD_CHUNK:first:alice>>>\nfirst diff")
+	m.Handle("channel", "<<<GMD_CHUNK:second:bob>>>\nrejected diff")
+	if len(m.buffers) != 1 {
+		t.Fatalf("active sessions = %d, want 1", len(m.buffers))
+	}
+	m.Handle("channel", "<<<GMD_CHUNK:first:alice>>>\ncontinued")
+	m.Handle("channel", "<<<GMD_END_OF_DIFF:first>>>")
+
+	select {
+	case got := <-flushedSessions:
+		if got.sender != "alice" || got.diff != "first diff\ncontinued" {
+			t.Fatalf("flush = %#v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("existing session did not flush")
+	}
+	select {
+	case got := <-flushedSessions:
+		t.Fatalf("rejected session unexpectedly flushed: %#v", got)
+	default:
+	}
+}
+
+func TestSessionManagerEvictsSessionOverBufferLimit(t *testing.T) {
+	flushed := make(chan string, 1)
+	m := NewSessionManager(time.Hour, func(_, _, diff string) { flushed <- diff })
+	m.maxBufferBytes = 8
+	m.Handle("channel", "<<<GMD_CHUNK:large:alice>>>\n12345")
+	m.Handle("channel", "<<<GMD_CHUNK:large:alice>>>\n6789")
+
+	if len(m.buffers) != 0 {
+		t.Fatalf("active sessions after oversized chunk = %d, want 0", len(m.buffers))
+	}
+	select {
+	case got := <-flushed:
+		t.Fatalf("evicted session unexpectedly flushed: %q", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
 func TestSessionManagerIsolatesInterleavedSenders(t *testing.T) {
 	flushed := make(chan string, 2)
 	m := NewSessionManager(time.Hour, func(_, sender, diff string) { flushed <- sender + ":" + diff })
