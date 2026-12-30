@@ -21,6 +21,36 @@ func TestParseStatsAndFiles(t *testing.T) {
 	}
 }
 
+func TestParseHunkContentThatLooksLikeHeaders(t *testing.T) {
+	// Inside a hunk, "--- " / "+++ " are removed/added content (e.g. a
+	// removed "-- comment" line), not file headers, and added lines that
+	// look like "diff --git" / "rename to" headers are content too.
+	raw := "diff --git a/query.sql b/query.sql\n" +
+		"--- a/query.sql\n" +
+		"+++ b/query.sql\n" +
+		"@@ -1,3 +1,4 @@\n" +
+		" select 1;\n" +
+		"--- old comment\n" +
+		"-select 2;\n" +
+		"+++ replacement\n" +
+		"+diff --git a/fake b/fake\n" +
+		"+rename to fake2\n" +
+		"diff --git a/b.go b/b.go\n" +
+		"--- a/b.go\n" +
+		"+++ b/b.go\n" +
+		"@@ -1 +1 @@\n" +
+		"-old\n" +
+		"\\ No newline at end of file\n" +
+		"+new\n"
+	got, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 4 || got.Removed != 3 || len(got.Files) != 2 || got.Files[0] != "query.sql" || got.Files[1] != "b.go" {
+		t.Fatalf("unexpected parsed diff: %#v", got)
+	}
+}
+
 func TestParseBinaryAndRename(t *testing.T) {
 	raw := "diff --git a/old.bin b/new.bin\nsimilarity index 100%\nrename from old.bin\nrename to new.bin\n"
 	got, err := Parse(raw)

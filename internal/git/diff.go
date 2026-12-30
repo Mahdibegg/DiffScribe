@@ -86,8 +86,39 @@ func Parse(raw string) (Diff, error) {
 	scanner := bufio.NewScanner(strings.NewReader(raw))
 	// Diff lines can contain very long source lines and binary metadata.
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	// Lines remaining in the current hunk, from its @@ header. Inside a
+	// hunk every +/- line is content, even one starting "+++ "/"--- "
+	// (an added "++ x" or removed "-- comment" line), so headers are
+	// only recognised outside hunks.
+	oldRemaining, newRemaining := 0, 0
 	for scanner.Scan() {
 		line := scanner.Text()
+		if oldRemaining > 0 || newRemaining > 0 {
+			switch {
+			case strings.HasPrefix(line, "+"):
+				result.Added++
+				newRemaining--
+				continue
+			case strings.HasPrefix(line, "-"):
+				result.Removed++
+				oldRemaining--
+				continue
+			case strings.HasPrefix(line, " ") || line == "":
+				oldRemaining--
+				newRemaining--
+				continue
+			case strings.HasPrefix(line, `\`):
+				// "\ No newline at end of file" consumes no line.
+				continue
+			}
+			// Not a hunk line: the hunk ended early (malformed input);
+			// fall through and treat the line as a header.
+			oldRemaining, newRemaining = 0, 0
+		}
+		if old, newLines, ok := parseHunkHeader(line); ok {
+			oldRemaining, newRemaining = old, newLines
+			continue
+		}
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			if name := fileFromDiffHeader(strings.TrimPrefix(line, "diff --git ")); name != "" {
@@ -125,6 +156,42 @@ func Parse(raw string) (Diff, error) {
 	result.RawBody = raw
 	result.Body = truncate(raw, MaxDiffChars)
 	return result, nil
+}
+
+// parseHunkHeader parses "@@ -oldStart[,oldCount] +newStart[,newCount] @@"
+// and returns the old/new line counts (1 when the count is omitted).
+func parseHunkHeader(line string) (int, int, bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 4 || fields[0] != "@@" || fields[3] != "@@" {
+		return 0, 0, false
+	}
+	oldCount, ok := hunkCount(fields[1], '-')
+	if !ok {
+		return 0, 0, false
+	}
+	newCount, ok := hunkCount(fields[2], '+')
+	if !ok {
+		return 0, 0, false
+	}
+	return oldCount, newCount, true
+}
+
+func hunkCount(field string, sign byte) (int, bool) {
+	if len(field) < 2 || field[0] != sign {
+		return 0, false
+	}
+	start, count, hasCount := strings.Cut(field[1:], ",")
+	if _, err := strconv.Atoi(start); err != nil {
+		return 0, false
+	}
+	if !hasCount {
+		return 1, true
+	}
+	n, err := strconv.Atoi(count)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 func truncate(s string, limit int) string {
