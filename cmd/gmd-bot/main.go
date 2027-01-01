@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
 	"github.com/Mahdibegg/go-mode-diffsum/internal/config"
 	gitdiff "github.com/Mahdibegg/go-mode-diffsum/internal/git"
 	"github.com/Mahdibegg/go-mode-diffsum/internal/llm"
+	"github.com/bwmarrin/discordgo"
 )
 
 const idleFlush = 15 * time.Second
@@ -98,9 +98,12 @@ func (b *bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate
 	}
 	response := &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{Embeds: []*discordgo.MessageEmbed{
-			buildModelConfigEmbed(b.providerName, b.modelName, b.endpoint),
-		}},
+		Data: &discordgo.InteractionResponseData{
+			Embeds: []*discordgo.MessageEmbed{
+				buildModelConfigEmbed(b.providerName, b.modelName, b.endpoint),
+			},
+			AllowedMentions: emptyAllowedMentions(),
+		},
 	}
 	if err := s.InteractionRespond(i.Interaction, response); err != nil {
 		log.Printf("respond to /model-config: %v", err)
@@ -173,7 +176,7 @@ func (b *bot) finalize(s *discordgo.Session, channelID, sender, rawDiff string) 
 		sender = "anonymous"
 	}
 	embed.Footer = &discordgo.MessageEmbedFooter{Text: "Requested by " + sender}
-	if _, err := s.ChannelMessageSendEmbed(channelID, embed); err != nil {
+	if _, err := s.ChannelMessageSendComplex(channelID, newSafeEmbedMessage(embed)); err != nil {
 		log.Printf("send analysis result: %v", err)
 	}
 }
@@ -181,8 +184,23 @@ func (b *bot) finalize(s *discordgo.Session, channelID, sender, rawDiff string) 
 func postAnalysisError(s *discordgo.Session, channelID string, err error) {
 	title, description := llm.FormatDiscordError(err)
 	embed := &discordgo.MessageEmbed{Title: title, Description: description, Color: 0xED4245}
-	if _, sendErr := s.ChannelMessageSendEmbed(channelID, embed); sendErr != nil {
+	if _, sendErr := s.ChannelMessageSendComplex(channelID, newSafeEmbedMessage(embed)); sendErr != nil {
 		log.Printf("send analysis error: %v", sendErr)
+	}
+}
+
+func newSafeEmbedMessage(embed *discordgo.MessageEmbed) *discordgo.MessageSend {
+	return &discordgo.MessageSend{
+		Embeds:          []*discordgo.MessageEmbed{embed},
+		AllowedMentions: emptyAllowedMentions(),
+	}
+}
+
+func emptyAllowedMentions() *discordgo.MessageAllowedMentions {
+	return &discordgo.MessageAllowedMentions{
+		Parse: []discordgo.AllowedMentionType{},
+		Roles: []string{},
+		Users: []string{},
 	}
 }
 
